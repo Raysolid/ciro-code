@@ -39,7 +39,9 @@ A read-only question may stop after step 1. Harder tasks loop many times.
 | `grep` | Search the workspace |
 | `bash` | Run a shell command; allowlist and approvals apply |
 | `edit` / `write` | Targeted edit or create/overwrite; writable modes only |
-| `WebFetch` / `Task` / plan tools | Extra surfaces depending on mode |
+| `WebFetch` | Fetch a URL as Markdown (SSRF-safe); prefer this over shell `curl` |
+| `WebSearch` | Web search when a Search API is configured; otherwise not registered |
+| `Task` / plan tools | Extra surfaces depending on mode |
 
 ## Surfaces and kernel
 

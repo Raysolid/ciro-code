@@ -1,6 +1,6 @@
 {
   "name": "@ciro-code/code",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Ciro Code — meta package forwarding to @ciro-code/cli",
   "license": "MIT",
   "type": "module",

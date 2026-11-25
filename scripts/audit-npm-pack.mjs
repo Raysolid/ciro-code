@@ -1,12 +1,20 @@
 #!/usr/bin/env node
 /**
- * 发布前审计：npm pack --dry-run，拦截 source map / 密钥 / 测试产物。
+ * 发布前审计：pnpm pack 产物，拦截 source map / 密钥 / 测试产物，
+ * 并断言 package.json 依赖无残留 workspace:*（pnpm 应已改写为 semver）。
  *
  *   node ./scripts/audit-npm-pack.mjs
  *   node ./scripts/audit-npm-pack.mjs apps/ciro-cli
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,21 +47,6 @@ function listPublicPackages() {
   return out;
 }
 
-function packList(pkgDir) {
-  // 不用 --json：CLI prepack 日志会污染 stdout。
-  const r = spawnSync('npm', ['pack', '--dry-run'], {
-    cwd: pkgDir,
-    encoding: 'utf8',
-    shell: true,
-  });
-  const combined = `${r.stdout || ''}\n${r.stderr || ''}`;
-  if (r.status !== 0) throw new Error(`npm pack failed in ${pkgDir}:\n${combined}`);
-  return combined
-    .split(/\r?\n/)
-    .map((l) => l.match(/npm notice\s+[\d.]+\s*[kKmMgG]?B\s+(.+)$/i)?.[1]?.trim())
-    .filter(Boolean);
-}
-
 function blocked(files) {
   const hits = [];
   for (const file of files) {
@@ -64,6 +57,69 @@ function blocked(files) {
   return hits;
 }
 
+function workspaceProtocolHits(pkg) {
+  const hits = [];
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    const deps = pkg[field];
+    if (!deps || typeof deps !== 'object') continue;
+    for (const [name, range] of Object.entries(deps)) {
+      if (typeof range === 'string' && range.startsWith('workspace:')) {
+        hits.push({
+          file: `package.json#${field}.${name}`,
+          label: `workspace protocol (${range})`,
+        });
+      }
+    }
+  }
+  return hits;
+}
+
+/** 真实 pnpm pack → 列文件 + 读改写后的 package.json */
+function inspectPack(pkgDir) {
+  const dest = mkdtempSync(join(tmpdir(), 'ciro-pack-audit-'));
+  try {
+    const r = spawnSync('pnpm', ['pack', '--pack-destination', dest], {
+      cwd: pkgDir,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      windowsHide: true,
+    });
+    const combined = `${r.stdout || ''}\n${r.stderr || ''}`;
+    if (r.status !== 0) {
+      throw new Error(`pnpm pack failed in ${pkgDir}:\n${combined}`);
+    }
+    const tgz = readdirSync(dest).find((f) => f.endsWith('.tgz'));
+    if (!tgz) throw new Error(`pnpm pack produced no tarball in ${pkgDir}`);
+    const tgzPath = join(dest, tgz);
+
+    const listed = spawnSync('tar', ['-tzf', tgzPath], {
+      encoding: 'utf8',
+      shell: false,
+      windowsHide: true,
+    });
+    if (listed.status !== 0) {
+      throw new Error(`tar -tzf failed: ${listed.stderr || listed.stdout}`);
+    }
+    const files = listed.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim().replace(/^package\//, ''))
+      .filter(Boolean);
+
+    const extract = spawnSync('tar', ['-xzf', tgzPath, '-C', dest, 'package/package.json'], {
+      encoding: 'utf8',
+      shell: false,
+      windowsHide: true,
+    });
+    if (extract.status !== 0) {
+      throw new Error(`tar extract package.json failed: ${extract.stderr || extract.stdout}`);
+    }
+    const packedPkg = JSON.parse(readFileSync(join(dest, 'package', 'package.json'), 'utf8'));
+    return { files, packedPkg };
+  } finally {
+    rmSync(dest, { recursive: true, force: true });
+  }
+}
+
 const args = process.argv.slice(2);
 const targets = args.length ? args.map((p) => resolve(p)) : listPublicPackages();
 
@@ -72,11 +128,11 @@ for (const pkgDir of targets) {
   const rel = relative(root, pkgDir) || '.';
   try {
     const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
-    const files = packList(pkgDir);
-    const hits = blocked(files);
+    const { files, packedPkg } = inspectPack(pkgDir);
+    const hits = [...blocked(files), ...workspaceProtocolHits(packedPkg)];
     if (hits.length) {
       failed = true;
-      console.error(`❌ ${pkg.name} (${rel}): ${hits.length} blocked file(s)`);
+      console.error(`❌ ${pkg.name} (${rel}): ${hits.length} blocked issue(s)`);
       for (const h of hits) console.error(`   - [${h.label}] ${h.file}`);
     } else {
       console.log(`✅ ${pkg.name} (${rel}): ${files.length} files, audit passed`);

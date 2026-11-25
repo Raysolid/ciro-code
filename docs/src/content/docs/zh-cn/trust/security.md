@@ -42,11 +42,22 @@ flowchart TB
 - **记住并允许**：写入当前工作区动态白名单；
 - **拒绝**：终止该工具调用，模型收到拒绝反馈后可改走合规路径。
 
+### 4. Feature Pack 信任
+Pack 启用后可能在本机执行其代码。**安装 ≠ 启用 ≠ 信任**。
+- 官方 `@ciro-code/ext-*`：打开启用即可。
+- 其他 Pack：先信任（`ciro pack trust` 或设置页），再启用。
+- 细节见 [Feature Packs](/guides/packs/)。
+
+### 5. 出站网络工具
+- **WebFetch** 将 URL 抓取为 Markdown，并做 SSRF 校验（拦截私网 / loopback、去掉 userinfo、倾向 HTTPS）。
+- **WebSearch** 只调用你配置的 Search API（Brave / Tavily / custom）；没有 Key 时不注册该工具。
+- Shell 的 `curl` / `wget` / `Invoke-WebRequest` 默认拦截——读页请用 WebFetch，不要让模型用 bash 外拉。
+
 ---
 
 ## 凭据管理
 
-1. **本地加密存储**：工作台录入的 Key 在 `~/.ciro/credentials/`；不含明文 Key 的 Provider 元数据在 `~/.ciro/providers.json`；
+1. **本地加密存储**：工作台录入的 Key 在 `~/.ciro/credentials/`（含模型与 Search API，如 `websearch-keys.json`）；不含明文 Key 的 Provider 元数据在 `~/.ciro/providers.json`；
 2. **勿提交到 Git**：不要把含真实 Key 的 `.env`、配置或会话日志推到公开仓库；
 3. **日志打码**：`ciro doctor` 等诊断输出会对已知格式的 API Key 做掩码。
 

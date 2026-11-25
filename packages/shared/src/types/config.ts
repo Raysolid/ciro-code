@@ -40,8 +40,26 @@ export interface SessionPersistConfig {
 
 export interface SkillConfig {
   maxInjectTokens: number;
+  /**
+   * 渐进披露：true 时注入 L1 catalog，并注册 Skill 工具供模型加载正文。
+   * false（默认）时仅手动 `/${name}` / triggers 注入。
+   */
+  autoInvoke: boolean;
+  /** L1 catalog（name+description）注入上限 */
+  catalogMaxTokens: number;
+  /**
+   * 按 skill 名覆盖「是否允许模型自动选用」。
+   * `false` ≡ Cursor `disable-model-invocation`；缺省键表示未覆盖（看 frontmatter）。
+   */
+  modelInvocation: Record<string, boolean>;
+  /** @deprecated 未接线；保留以免破旧 YAML */
   autoActivateByKeyword: boolean;
+  /** @deprecated 未接线；保留以免破旧 YAML */
   autoActivateByMode: boolean;
+  /**
+   * 历史开关；runtime 在 `autoInvoke===true` 时强制注册 Skill 工具。
+   * @deprecated 请用 autoInvoke
+   */
   enableSkillTool: boolean;
 }
 
@@ -60,6 +78,42 @@ export interface UiConfig {
 export interface ShellConfig {
   /** 绝对路径；未设则走固定路径有限探测 */
   path?: string;
+}
+
+/** CLI 启动预检（不自动安装） */
+export interface UpdatesConfig {
+  /** 启动时非阻塞检查；可用 CIRO_NO_AUTO_UPDATE=1 覆盖为关 */
+  check: boolean;
+  /** npm dist-tag；当前仅 latest（YAML 其它值回落 latest） */
+  channel: 'latest';
+}
+
+export type WebSearchProviderId = 'brave' | 'tavily' | 'custom';
+
+export type WebSearchCustomAuth = 'bearer' | 'header' | 'query';
+
+/** provider=custom 时的 HTTP 映射 */
+export interface WebSearchCustomConfig {
+  baseUrl: string;
+  method: 'GET' | 'POST';
+  auth: WebSearchCustomAuth;
+  /** auth=header 时的头名；默认 Authorization */
+  authHeader?: string;
+  /** GET query / POST JSON 中的查询字段名 */
+  queryField: string;
+  /** JSON path 到结果数组，如 data.results */
+  resultsPath: string;
+  titleKey: string;
+  urlKey: string;
+  snippetKey: string;
+}
+
+/** 内核 WebSearch；无可用 Key/绑定则不注册工具 */
+export interface WebSearchConfig {
+  enabled: boolean;
+  provider: WebSearchProviderId;
+  maxResults: number;
+  custom?: WebSearchCustomConfig;
 }
 
 export interface HarnessConfig {
@@ -87,12 +141,36 @@ export interface HarnessConfig {
   subagents: SubagentsConfig;
   /** 全局 shell.path 覆盖；优先级低于 CIRO_SHELL_PATH */
   shell: ShellConfig;
+  updates: UpdatesConfig;
+  websearch: WebSearchConfig;
   /** 模型上下文窗口（token）；ContextAccountant 用 */
   modelContextLimit: number;
   reservedOutputTokens: number;
 }
 
 export const DEFAULT_SHELL_CONFIG: ShellConfig = {};
+
+export const DEFAULT_UPDATES_CONFIG: UpdatesConfig = {
+  check: true,
+  channel: 'latest',
+};
+
+export const DEFAULT_WEBSEARCH_CUSTOM: WebSearchCustomConfig = {
+  baseUrl: '',
+  method: 'POST',
+  auth: 'bearer',
+  queryField: 'q',
+  resultsPath: 'results',
+  titleKey: 'title',
+  urlKey: 'url',
+  snippetKey: 'snippet',
+};
+
+export const DEFAULT_WEBSEARCH_CONFIG: WebSearchConfig = {
+  enabled: true,
+  provider: 'brave',
+  maxResults: 8,
+};
 
 export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
   storage: 'file',
@@ -120,6 +198,9 @@ export const DEFAULT_SESSION_CONFIG: SessionPersistConfig = {
 
 export const DEFAULT_SKILL_CONFIG: SkillConfig = {
   maxInjectTokens: 8000,
+  autoInvoke: false,
+  catalogMaxTokens: 2000,
+  modelInvocation: {},
   autoActivateByKeyword: true,
   autoActivateByMode: true,
   enableSkillTool: false,
@@ -250,6 +331,14 @@ export function createHarnessConfig(
     },
     subagents: { ...DEFAULT_SUBAGENTS_CONFIG, ...partial.subagents },
     shell: { ...DEFAULT_SHELL_CONFIG, ...partial.shell },
+    updates: { ...DEFAULT_UPDATES_CONFIG, ...partial.updates },
+    websearch: {
+      ...DEFAULT_WEBSEARCH_CONFIG,
+      ...partial.websearch,
+      custom: partial.websearch?.custom
+        ? { ...DEFAULT_WEBSEARCH_CUSTOM, ...partial.websearch.custom }
+        : partial.websearch?.custom,
+    },
     modelContextLimit: partial.modelContextLimit ?? DEFAULT_MODEL_CONTEXT_LIMIT,
     reservedOutputTokens: partial.reservedOutputTokens ?? DEFAULT_RESERVED_OUTPUT_TOKENS,
   };

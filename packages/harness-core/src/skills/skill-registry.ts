@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_INJECT_TOKENS } from '@ciro-code/harness-shared';
 import {
@@ -16,6 +16,8 @@ export interface SkillMeta {
   triggers: string[];
   /** 注入前须全部在会话启用 MCP 集合中 */
   requiresMcp: string[];
+  /** frontmatter `disable-model-invocation`；被 config.modelInvocation 覆盖 */
+  disableModelInvocation: boolean;
 }
 
 export interface SkillRegistryOptions {
@@ -37,26 +39,39 @@ function parseYamlStringList(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
+function parseFrontmatterBool(raw: string | undefined): boolean | undefined {
+  if (raw === undefined) return undefined;
+  const v = raw.trim().toLowerCase();
+  if (v === 'true' || v === 'yes' || v === '1') return true;
+  if (v === 'false' || v === 'no' || v === '0') return false;
+  return undefined;
+}
+
 function parseFrontmatter(content: string): {
   name?: string;
   description?: string;
   triggers: string[];
   requiresMcp: string[];
+  disableModelInvocation: boolean;
 } {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) {
-    return { triggers: [], requiresMcp: [] };
+    return { triggers: [], requiresMcp: [], disableModelInvocation: false };
   }
   const block = match[1]!;
   const name = block.match(/^name:\s*(.+)$/m)?.[1]?.trim();
   const description = block.match(/^description:\s*(.+)$/m)?.[1]?.trim();
   const triggersRaw = block.match(/^triggers:\s*\[([^\]]*)\]/m)?.[1];
   const requiresMcpRaw = block.match(/^requiresMcp:\s*\[([^\]]*)\]/m)?.[1];
+  const disableRaw =
+    block.match(/^disable-model-invocation:\s*(.+)$/m)?.[1] ??
+    block.match(/^disableModelInvocation:\s*(.+)$/m)?.[1];
   return {
     name,
     description,
     triggers: parseYamlStringList(triggersRaw),
     requiresMcp: parseYamlStringList(requiresMcpRaw),
+    disableModelInvocation: parseFrontmatterBool(disableRaw) ?? false,
   };
 }
 
@@ -88,6 +103,7 @@ function scanDir(dir: string, source: 'global' | 'project', out: SkillMeta[]): v
           source,
           triggers: meta.triggers,
           requiresMcp: meta.requiresMcp,
+          disableModelInvocation: meta.disableModelInvocation,
         });
       }
     } else if (name.endsWith('.md')) {
@@ -101,6 +117,7 @@ function scanDir(dir: string, source: 'global' | 'project', out: SkillMeta[]): v
         source,
         triggers: meta.triggers.length > 0 ? meta.triggers : [`@${skillName}`],
         requiresMcp: meta.requiresMcp,
+        disableModelInvocation: meta.disableModelInvocation,
       });
     }
   }
@@ -158,5 +175,45 @@ export class SkillRegistry {
       }
     }
     return activated;
+  }
+
+  findByName(name: string): SkillMeta | undefined {
+    const needle = name.trim();
+    if (!needle) return undefined;
+    return this.skills.find((s) => s.name === needle);
+  }
+
+  /** 读取 SKILL.md 全文（含 frontmatter），供设置页编辑 */
+  readRaw(name: string): { meta: SkillMeta; raw: string } | null {
+    this.reload();
+    const meta = this.findByName(name);
+    if (!meta) return null;
+    try {
+      return { meta, raw: readFileSync(meta.path, 'utf-8') };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 写回 SKILL.md 全文后重扫；按 path 找回（frontmatter name 可能被改） */
+  writeRaw(name: string, raw: string): SkillMeta {
+    this.reload();
+    const meta = this.findByName(name);
+    if (!meta) throw new Error(`Skill not found: ${name}`);
+    const path = meta.path;
+    const text = raw.endsWith('\n') ? raw : `${raw}\n`;
+    writeFileSync(path, text, 'utf-8');
+    this.reload();
+    const next = this.list().find((s) => s.path === path);
+    if (!next) throw new Error(`Skill disappeared after write: ${name}`);
+    return next;
+  }
+
+  /** 整行 `/name …` 的首段是否为已发现 skill（供 TUI unknown slash 分流） */
+  matchesSlashName(raw: string): SkillMeta | undefined {
+    const t = raw.trim();
+    if (!t.startsWith('/')) return undefined;
+    const token = t.slice(1).split(/\s+/)[0] ?? '';
+    return this.findByName(token);
   }
 }

@@ -179,7 +179,7 @@ describe('reduceEventForSession', () => {
     expect(tools?.some((i) => i.kind === 'tool' && i.id === 'tc1')).toBe(true);
   });
 
-  it('error returns break and setError effect when focused', () => {
+  it('error returns break and inline failure without toast/setError', () => {
     const batcher = createStreamDeltaBatcher(() => undefined, {
       schedule: () => 1,
       cancel: () => undefined,
@@ -190,7 +190,7 @@ describe('reduceEventForSession', () => {
     const r = reduceEventForSession(
       slice(msgs),
       's1',
-      envelope('error', { message: 'boom' }),
+      envelope('error', { message: 'boom', code: 'AUTH' }),
       'a1',
       {
         batcher,
@@ -200,8 +200,11 @@ describe('reduceEventForSession', () => {
       },
     );
     expect(r.action).toBe('break');
-    expect(r.effects.some((e) => e.type === 'setError' && e.message === 'boom')).toBe(true);
+    expect(r.effects.some((e) => e.type === 'toast')).toBe(false);
+    expect(r.effects.some((e) => e.type === 'onErrorBreak')).toBe(true);
     expect(r.state.messages[0]?.status).toBe('error');
+    expect(r.state.messages[0]?.errorMessage).toBe('boom');
+    expect(r.state.messages[0]?.errorCode).toBe('AUTH');
   });
 
   it('notes seq watermark', () => {

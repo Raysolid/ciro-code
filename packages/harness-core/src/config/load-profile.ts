@@ -17,6 +17,9 @@ export interface ProfileRaw {
   };
   skill?: {
     maxInjectTokens?: number;
+    autoInvoke?: boolean;
+    catalogMaxTokens?: number;
+    modelInvocation?: Record<string, boolean>;
     autoActivateByKeyword?: boolean;
     autoActivateByMode?: boolean;
     enableSkillTool?: boolean;
@@ -27,13 +30,13 @@ export function userProfilesDir(): string {
   return join(homeRoot(), 'profiles');
 }
 
-/** 仓库内置 profiles：`ciro/profiles/*.yaml`（相对 harness-core dist/config） */
+/** 仓库内置 profiles：`harness/profiles/*.yaml`（相对 harness-core dist/config） */
 export function builtinProfilesDir(): string {
   return join(fileURLToPath(new URL('../../../../profiles', import.meta.url)));
 }
 
 /**
- * 解析 Profile：`~/.ciro/profiles/<id>.yaml` 优先，否则内置 `ciro/profiles/<id>.yaml`。
+ * 解析 Profile：`~/.ciro/profiles/<id>.yaml` 优先，否则内置 `harness/profiles/<id>.yaml`。
  * 未知 id 抛错（禁止静默 fallback）。
  */
 export function resolveProfileYamlPath(profileId: string): string {

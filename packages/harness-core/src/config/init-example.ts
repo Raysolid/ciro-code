@@ -9,7 +9,7 @@ export function isInitExampleId(value: string): value is InitExampleId {
   return (INIT_EXAMPLE_IDS as readonly string[]).includes(value);
 }
 
-/** 仓库示例根：`ciro/examples` */
+/** 仓库示例根：`harness/examples` */
 export function examplesRoot(): string {
   return join(fileURLToPath(new URL('../../../../examples', import.meta.url)));
 }
@@ -28,7 +28,7 @@ function listFilesRecursive(dir: string, base = dir): string[] {
 }
 
 /**
- * 将 `ciro/examples/<id>` 拷到目标目录。
+ * 将 `harness/examples/<id>` 拷到目标目录。
  * 默认：任一目标路径已存在 → 抛错；`--force` 覆盖。
  */
 export function initExampleWorkspace(opts: {

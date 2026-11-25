@@ -7,28 +7,30 @@ import { validateProviderBaseUrl } from './validate-provider-url.js';
  * 不拉取完整列表合并（那是 M2 fetch-models）。
  */
 export async function testProviderConnectivity(
-  provider: Pick<ProviderPreset, 'baseUrl' | 'fullUrl' | 'auth'>,
+  provider: Pick<ProviderPreset, 'baseUrl' | 'fullUrl' | 'auth' | 'allowLoopback'>,
   apiKey: string | undefined,
   opts?: { fetchImpl?: typeof fetch; timeoutMs?: number },
 ): Promise<ProviderTestResult> {
-  const urlCheck = validateProviderBaseUrl(provider.baseUrl);
+  const allowLoopback = Boolean(provider.allowLoopback);
+  const urlCheck = validateProviderBaseUrl(provider.baseUrl, { allowLoopback });
   if (!urlCheck.ok) {
     return { ok: false, message: urlCheck.error };
   }
-  if (!apiKey) {
+  if (!apiKey && !allowLoopback) {
     return { ok: false, message: 'API Key is required for connectivity test' };
   }
 
   const base = urlCheck.url.replace(/\/$/, '');
   const endpoint = provider.fullUrl ? base : `${base}/models`;
   const timeoutMs = opts?.timeoutMs ?? 8000;
-  const fetchImpl = opts?.fetchImpl ?? createSsrfFetch(timeoutMs);
+  const fetchImpl =
+    opts?.fetchImpl ?? createSsrfFetch(timeoutMs, { allowLoopback });
   const started = Date.now();
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
-  if (provider.auth.type === 'bearer') {
+  if (provider.auth.type === 'bearer' && apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
 

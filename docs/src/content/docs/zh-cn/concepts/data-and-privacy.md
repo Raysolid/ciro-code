@@ -18,9 +18,9 @@ API Key 保存在本机（常见为用户配置或环境变量），**不会**�
 
 - **会**：向你启用的 LLM Provider 发送对话与工具结果所需的推理请求（内容范围取决于模型与任务）  
 - **默认不会**：把整仓上传到 Ciro 托管服务（产品不提供此类代理）  
-- **工具侧**：WebFetch 等显式联网工具仅在策略允许且任务需要时使用  
+- **工具侧**：WebFetch / WebSearch（以及你启用的 MCP）仅在已配置、策略允许且任务需要时使用；Search API Key 留在 `~/.ciro/credentials/`  
 
-更细的策略与 Shell 边界见[权限与安全](/guides/permissions/)。
+更细的策略与 Shell 边界见[权限与安全](/guides/permissions/)。联网搜索设置：[模型与 Provider](/customize/providers-models/)。
 
 ## 开源与审计
 

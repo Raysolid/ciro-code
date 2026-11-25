@@ -18,9 +18,9 @@ API keys stay on your machine (user config or environment variables). They are *
 
 - **Does**: inference requests to LLM providers you enabled (payload scope depends on the model and task)  
 - **Does not (by design)**: upload the whole repo to a Ciro-hosted editing service—the product has no such proxy  
-- **Tools**: explicit network tools such as WebFetch run only when policy allows and the task needs them  
+- **Tools**: WebFetch / WebSearch (and MCP you enable) run only when configured, policy allows, and the task needs them—Search API keys stay under `~/.ciro/credentials/`  
 
-For presets and shell gates, see [Permissions](/guides/permissions/).
+For presets and shell gates, see [Permissions](/guides/permissions/). Web search setup: [Providers & models](/customize/providers-models/).
 
 ## Open source and disclosure
 

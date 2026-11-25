@@ -502,6 +502,8 @@ export type SessionEventType =
   | 'thinking'
   /** turn 结束耗时（供 Worked for 重建） */
   | 'turn_complete'
+  /** turn 失败（供 resume 重建失败卡） */
+  | 'turn_error'
   /** 会话单调工具 envelope 快照（resume 防缩表） */
   | 'tool_envelope';
 

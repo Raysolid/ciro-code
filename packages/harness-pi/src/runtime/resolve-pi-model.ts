@@ -22,6 +22,7 @@ export type PiResolvedModel = NonNullable<ReturnType<ModelRuntime['getModel']>>;
 
 function toProviderModels(
   models: ProviderModelEntry[],
+  provider: ProviderPreset,
   override?: { modelId: string; contextWindow: number },
 ) {
   return models.map((m) => {
@@ -31,6 +32,7 @@ function toProviderModels(
         : (m.contextLimit ??
           inferFamilyContextLimit(m.id) ??
           DEFAULT_MODEL_CONTEXT_LIMIT);
+    const thinkingFormat = provider.thinkingFormat;
     return {
       id: m.id,
       name: m.label || m.id,
@@ -39,6 +41,16 @@ function toProviderModels(
       cost: ZERO_COST,
       contextWindow,
       maxTokens: outputTokenBudget(contextWindow),
+      ...(thinkingFormat
+        ? {
+            compat: {
+              thinkingFormat,
+              supportsReasoningEffort: true,
+            },
+          }
+        : m.supportsThinking
+          ? { compat: { supportsReasoningEffort: true } }
+          : {}),
     };
   });
 }
@@ -83,6 +95,6 @@ export function ensureProviderRegistered(
     baseUrl: provider.baseUrl.replace(/\/$/, ''),
     api: 'openai-completions',
     authHeader: true,
-    models: toProviderModels(provider.models, override),
+    models: toProviderModels(provider.models, provider, override),
   });
 }

@@ -7,12 +7,17 @@ export type ExtensionManifest = {
   main?: string;
 };
 
+export type ExtensionSource = 'local' | 'pack';
+
 export type ExtensionListItem = {
   id: string;
   name: string;
   version: string;
   path: string;
   trusted: boolean;
+  source: ExtensionSource;
+  /** source=pack 时的 Pack id */
+  packId?: string;
   /** 仅 Trust 后加载失败时出现 */
   loadError?: string;
 };

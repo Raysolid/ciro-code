@@ -50,6 +50,24 @@ curl http://127.0.0.1:5280/health
 
 确认当前是 Ask/Plan（只读）还是 Agent；检查工作区 `permissions` 与审批弹窗 — 见 [权限与安全](/guides/permissions/)。
 
+## Pack 无法启用
+
+- 提示尚未信任 → 先 `ciro pack trust <id>` 再启用 — 见 [Feature Packs](/guides/packs/)。
+- 已启用但 Agent 看不到新工具 → 再开一轮对话；用 `ciro pack list` 确认仍为启用。
+- `--from` 被拒绝 → 用 `ciro pack validate <dir>` 核对 id 与目录结构。
+
+## 没有 WebSearch
+
+- 在 **设置 → Agent → 联网搜索**（或 `~/.ciro/config.yaml` 的 `websearch`）配置并保存 Search API Key。
+- **新开会话**——没有绑定前不会注册该工具。
+- 读页优先用 **WebFetch**；shell `curl` 会被策略拦截 — 见 [模型与 Provider](/customize/providers-models/)。
+
+## 更新预检打扰
+
+- 需要时安装：`ciro update` 或 `ciro upgrade -y` — 见 [命令行](/reference/cli/)。
+- 关闭启动预检：`CIRO_NO_AUTO_UPDATE=1`。
+- 仅检查不安装：TUI `/check-update`。
+
 ## ExecutionPolicy 报错
 
 ```powershell

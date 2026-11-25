@@ -1,5 +1,11 @@
 # @ciro-code/ext-git
 
+## 0.2.1
+
+### Patch Changes
+
+- WebSearch tool and CLI update checks, plus publish-security hardening (update shell injection, path sandbox, pack audit).
+
 ## 0.2.0
 
 ### Minor Changes

@@ -39,10 +39,10 @@ describe('isReadonlyBashCommand', () => {
 
   it('allows typical ask-mode exploration one-liners (stderr + cd + echo + ||)', () => {
     const cmd =
-      'cd /d/workspace/resume-agent 2>/dev/null || cd "D:/workspace/resume-agent"; ' +
+      'cd /tmp/demo-project 2>/dev/null || cd "D:/workspace/demo-project"; ' +
       'echo "=== git log (last 15) ==="; git log --oneline -15 2>/dev/null; echo; ' +
-      'echo "=== memory package? ==="; ' +
-      'ls src/main/java/com/interviewer/memory 2>/dev/null || echo "(no memory package)"; echo; ' +
+      'echo "=== sample package? ==="; ' +
+      'ls src/main/java/com/example/app 2>/dev/null || echo "(no sample package)"; echo; ' +
       'echo "=== schema ==="; ' +
       'grep -niE "chat_message|practice_session" src/main/resources/schema.sql | head -40';
     expect(classifyBashForReadonlyMode(cmd)).toBe('readonly');

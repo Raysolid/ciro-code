@@ -112,6 +112,7 @@ export class ExtensionTrustStore {
         version: manifest.version,
         path: abs,
         trusted: trusted.has(manifest.id),
+        source: 'local',
       };
       if (idx >= 0) out[idx] = item;
       else out.push(item);

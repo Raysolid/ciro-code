@@ -12,10 +12,12 @@ description: Ask、Plan、Agent、Debug——各模式允许什么、何时使�
 
 | 模式 | 意图 | 常见工具 | 你应核对 |
 |------|------|----------|----------|
-| **Ask** | 探索架构与文档 | `read`、`list_files`、`grep`、只读向 `bash`、`WebFetch` | 无写入；Changes 为空 |
+| **Ask** | 探索架构与文档 | `read`、`list_files`、`grep`、只读向 `bash`、`WebFetch`、`WebSearch`（已配置时） | 无写入；Changes 为空 |
 | **Plan** | 改码前做方案 | Ask 工具 + 计划工具；源码写入关闭 | 审阶段划分与影响面 |
-| **Agent** | 实现并验证 | `edit`、`write`、白名单 `bash` | 看 Changes Diff；按提示审批 |
+| **Agent** | 实现并验证 | `edit`、`write`、白名单 `bash`，以及按需的读/抓取/搜索工具 | 看 Changes Diff；按提示审批 |
 | **Debug** | 最小改动范围修失败 | 读写改 + 定向探测 | 盯住失败假设 |
+
+`WebSearch` 仅在配置 Search API 后出现——见 [模型与 Provider](/customize/providers-models/)。
 
 ## 推荐流水线
 

@@ -1,0 +1,11 @@
+{
+  "name": "ciro-example-packs",
+  "owner": { "name": "Ciro" },
+  "packs": [
+    {
+      "name": "@ciro-code/ext-smoke",
+      "source": "../../packages/ext-smoke",
+      "description": "Official smoke pack (extension + hooks dogfood)"
+    }
+  ]
+}

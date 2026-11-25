@@ -68,6 +68,7 @@ import {
   persistChatImages,
   ChatImageValidationError,
   createStubFullCompactSummarizer,
+  assembleSkillCatalogInjection,
   formatToolsForContextEstimate,
   sumToolPayloadTokens,
   clearResolvedShellCache,
@@ -77,6 +78,8 @@ import {
 import type { SubagentRunMeta } from '@ciro-code/harness-shared';
 import { createMockExploreRunner } from '../subagent/mock-explore-runner.js';
 import { createWebFetchTool } from '../tools/web-fetch-tool.js';
+import { createWebSearchTool } from '../tools/web-search-tool.js';
+import { resolveWebSearchBinding } from '@ciro-code/harness-core';
 import { makeEnvelope } from '../sse/envelope.js';
 import { profileBaseSystemPrompt } from './mode-profile-access.js';
 import {
@@ -997,6 +1000,16 @@ export class MockAgentRuntime implements AgentRuntime {
         messageId,
         enabledMcpIds,
       });
+      const skillCatalog =
+        this.config.skill.autoInvoke
+          ? assembleSkillCatalogInjection(this.skills, {
+              catalogMaxTokens: this.config.skill.catalogMaxTokens,
+              modelInvocation: this.config.skill.modelInvocation,
+            })
+          : { injection: '' };
+      const skillsForAccounting = [skillCatalog.injection, skillAdv.injection]
+        .filter((s) => s.trim())
+        .join('\n\n');
       // alwaysRules / globRules 由 Pi 路径用于 stable/ephemeral；Mock 会计仍用合并 rulesAdv
 
       // A7 Mock：短 thinking 脉冲，无需真实 thinking 模型
@@ -1098,6 +1111,7 @@ export class MockAgentRuntime implements AgentRuntime {
         );
       } else {
       const webfetchMatch = message.message.match(/\bwebfetch\s+<<<([\s\S]+?)>>>/i);
+      const websearchMatch = message.message.match(/\bwebsearch\s+<<<([\s\S]+?)>>>/i);
       const writeMatch = message.message.match(/\bwrite\s+(\S+)\s+<<<([\s\S]+?)>>>/i);
       const editMatch = message.message.match(/\bedit\s+(\S+)\s+<<<([\s\S]+?)>>>/i);
       const bashMatch = message.message.match(/\bbash\s+<<<([\s\S]+?)>>>/i);
@@ -1165,6 +1179,84 @@ export class MockAgentRuntime implements AgentRuntime {
               messageId,
             ),
           );
+        } else if (websearchMatch) {
+          const query = websearchMatch[1]!.trim();
+          const bound = resolveWebSearchBinding(this.config.websearch);
+          if (!bound.ok) {
+            push(
+              makeEnvelope(
+                'token',
+                { delta: `WebSearch unavailable: ${bound.reason}` },
+                sessionId,
+                messageId,
+              ),
+            );
+          } else {
+            const policyResult = await gate('WebSearch', { query });
+            if (isPolicyBlocked(policyResult)) {
+              push(
+                makeEnvelope(
+                  'error',
+                  { message: policyBlockMessage(policyResult), code: 'POLICY_DENY' },
+                  sessionId,
+                  messageId,
+                ),
+              );
+              return;
+            }
+            const toolCallId = randomUUID();
+            push(
+              makeEnvelope(
+                'tool_call_start',
+                { toolCallId, toolName: 'WebSearch', toolInput: { query } },
+                sessionId,
+                messageId,
+              ),
+            );
+            const tool = createWebSearchTool(bound.binding.adapter, gate, {
+              maxResults: bound.binding.config.maxResults,
+            });
+            const searched = await tool.execute(
+              toolCallId,
+              { query },
+              undefined as never,
+              undefined as never,
+              undefined as never,
+            );
+            const preview =
+              searched.content[0] && 'text' in searched.content[0]
+                ? searched.content[0].text.slice(0, 500)
+                : '';
+            this.persistToolTurn(sessionId, toolCallId, 'WebSearch', {
+              toolInput: { query },
+              resultPreview: preview,
+            });
+            push(
+              makeEnvelope(
+                'tool_call_result',
+                {
+                  toolCallId,
+                  toolName: 'WebSearch',
+                  resultPreview: preview,
+                  status: searched.details.error ? 'error' : 'ok',
+                },
+                sessionId,
+                messageId,
+              ),
+            );
+            push(
+              makeEnvelope(
+                'token',
+                {
+                  delta: searched.details.error
+                    ? `WebSearch failed: ${preview}`
+                    : preview.slice(0, 200),
+                },
+                sessionId,
+                messageId,
+              ),
+            );
+          }
         } else if (writeMatch) {
           const path = writeMatch[1]!;
           const content = writeMatch[2]!;
@@ -1531,7 +1623,7 @@ export class MockAgentRuntime implements AgentRuntime {
         ),
         memory: memoryAdv.injection,
         rules: rulesAdv.injection,
-        skills: skillAdv.injection,
+        skills: skillsForAccounting,
         subagents: this.context.getSubagents(sessionId),
         summarized: this.context.getSummarized(sessionId),
         toolPayloadTokens: sumToolPayloadTokens(this.toolResults.get(sessionId) ?? []),
@@ -1722,6 +1814,30 @@ export class MockAgentRuntime implements AgentRuntime {
       });
     }
     return { resolved };
+  }
+
+  applySkillConfig(next: HarnessConfig['skill']): void {
+    this.config.skill = {
+      ...this.config.skill,
+      ...next,
+      modelInvocation: { ...(next.modelInvocation ?? {}) },
+    };
+  }
+
+  getSkillConfig(): HarnessConfig['skill'] {
+    return this.config.skill;
+  }
+
+  applyWebSearchConfig(next: HarnessConfig['websearch']): void {
+    this.config.websearch = {
+      ...this.config.websearch,
+      ...next,
+      custom: next.custom ? { ...next.custom } : next.custom,
+    };
+  }
+
+  getWebSearchConfig(): HarnessConfig['websearch'] {
+    return this.config.websearch;
   }
 
   getAvailableTools(filter?: ToolFilter): ToolDefinition[] {

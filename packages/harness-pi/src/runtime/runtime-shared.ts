@@ -25,6 +25,7 @@ import {
   collectFileChanges,
   CompactionOrchestrator,
   ContextAccountant,
+  isWebSearchAvailable,
   sumToolPayloadTokens,
   MemoryStore,
   PermissionBroker,
@@ -594,7 +595,10 @@ export function availableToolsShared(
   modeProfiles: ModeProfileProvider,
 ): ToolDefinition[] {
   const mode = filter?.mode ?? config.mode;
-  const names = filter?.allowed ?? toolsForMode(modeProfiles, mode);
+  let names = [...(filter?.allowed ?? toolsForMode(modeProfiles, mode))];
+  if (!isWebSearchAvailable(config.websearch)) {
+    names = names.filter((n) => n !== 'WebSearch');
+  }
   return names.map((name) => ({
     name,
     description: description(name),
@@ -902,14 +906,36 @@ export function buildStableSystemPrompt(parts: {
     .join('\n\n');
 }
 
-/** ephemeral = mode delta + glob-rules + skills + plan */
+/** ephemeral = mode delta + glob-rules + skill catalog + activated skills + plan */
 export function buildEphemeralExtras(parts: {
   modeDelta?: string;
   globRules?: string;
+  skillCatalog?: string;
   skills?: string;
   plan?: string;
 }): string {
-  return [parts.modeDelta?.trim(), parts.globRules?.trim(), parts.skills?.trim(), parts.plan?.trim()]
+  return [
+    parts.modeDelta?.trim(),
+    parts.globRules?.trim(),
+    parts.skillCatalog?.trim(),
+    parts.skills?.trim(),
+    parts.plan?.trim(),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * Context `system` 桶：仅 base + 无独立桶的 ephemeral（mode/plan）。
+ * memory / rules / skills 分桶计，避免双计抬高 usageRatio。
+ */
+export function buildSystemPromptForAccounting(parts: {
+  base: string;
+  modeDelta?: string;
+  plan?: string;
+  debug?: string;
+}): string {
+  return [parts.base.trim(), parts.modeDelta?.trim(), parts.plan?.trim(), parts.debug?.trim()]
     .filter(Boolean)
     .join('\n\n');
 }

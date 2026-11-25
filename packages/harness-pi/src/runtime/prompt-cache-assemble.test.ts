@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createMinimalModeProfiles } from '@ciro-code/harness-shared';
-import { buildEphemeralExtras, buildStableSystemPrompt } from './runtime-shared.js';
+import {
+  buildEphemeralExtras,
+  buildStableSystemPrompt,
+  buildSystemPromptForAccounting,
+} from './runtime-shared.js';
 import { buildEphemeralContextText } from './pi-session-factory.js';
 
 describe('prompt cache assemble helpers', () => {
@@ -28,6 +32,20 @@ describe('prompt cache assemble helpers', () => {
     expect(ephemeral).toContain('Active skills');
     expect(ephemeral).toContain('Path-matched rules');
     expect(ephemeral).not.toContain(profiles.baseSystemPrompt());
+  });
+
+  it('system accounting excludes memory rules and skills', () => {
+    const profiles = createMinimalModeProfiles();
+    const accounted = buildSystemPromptForAccounting({
+      base: profiles.baseSystemPrompt(),
+      modeDelta: profiles.modeDeltaForMode('ask'),
+      plan: '# Plan\n\ndo things',
+    });
+    expect(accounted).toContain(profiles.baseSystemPrompt());
+    expect(accounted).toContain('Ask mode');
+    expect(accounted).toContain('# Plan');
+    expect(accounted).not.toContain('# Memory');
+    expect(accounted).not.toContain('Active skills');
   });
 
   it('applies debug reminder onto ephemeral text without requiring system', () => {

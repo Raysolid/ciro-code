@@ -1,31 +1,31 @@
 import { serve } from '@hono/node-server';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   acquireWorkspaceLock,
+  checkForUpdate,
   clearDaemonRegistry,
+  formatUpdateTip,
   loadConfig,
   ExtensionHost,
   ExtensionTrustStore,
+  markUpdateNotified,
   McpManager,
   ProviderStore,
   releaseWorkspaceLock,
   SessionStore,
+  shouldSkipStartupUpdateCheck,
   SkillRegistry,
   writeDaemonRegistry,
 } from '@ciro-code/harness-core';
 import type { HarnessMode, ModeProfileProvider } from '@ciro-code/harness-shared';
-import { createMinimalModeProfiles } from '@ciro-code/harness-shared';
+import { createMinimalModeProfiles, HARNESS_VERSION } from '@ciro-code/harness-shared';
+import { readPackageVersion } from '@ciro-code/harness-shared/package-version';
 import { createAgentRuntime } from '@ciro-code/harness-pi';
 import { createHarnessApp } from './app.js';
 import { DaemonClientPresence } from './daemon/client-presence.js';
 
+/** 公开树无专有 UI 包；UI 仅由 CLI 可选注入 uiDistPath。 */
 function resolveDefaultUiDist(): string | undefined {
-  const candidate = resolve(
-    fileURLToPath(new URL('../../harness-ui/dist', import.meta.url)),
-  );
-  return existsSync(candidate) ? candidate : undefined;
+  return undefined;
 }
 
 export interface StartServerOptions {
@@ -204,6 +204,32 @@ export async function startHarnessServer(options: StartServerOptions = {}) {
     );
     process.exit(1);
   });
+
+  // 非阻塞更新预检（不安装）
+  void (async () => {
+    try {
+      if (shouldSkipStartupUpdateCheck()) return;
+      if (!config.updates.check) return;
+      const currentVersion = readPackageVersion(
+        import.meta.url,
+        ['@ciro-code/cli/package.json', '../package.json'],
+        HARNESS_VERSION,
+      );
+      const result = await checkForUpdate({
+        currentVersion,
+        channel: config.updates.channel,
+      });
+      if (!result.updateAvailable || !result.latestVersion) return;
+      if (result.state.notifiedVersion === result.latestVersion) return;
+      const tip = formatUpdateTip(result);
+      if (tip) {
+        console.log(`[ciro] ${tip}`);
+        markUpdateNotified(result.latestVersion);
+      }
+    } catch {
+      /* offline */
+    }
+  })();
 
   return { server, config, app };
 }

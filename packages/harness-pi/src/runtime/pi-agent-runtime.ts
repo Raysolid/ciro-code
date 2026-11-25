@@ -67,12 +67,14 @@ import {
   type SubagentRunView,
   type ToolPolicyGate,
   type ToolResultRecord,
+  type HookRegistry,
   uiMessagesFromEvents,
   validateChatImages,
   persistChatImages,
   loadChatImagesFromRefs,
   ChatImageValidationError,
   sumToolPayloadTokens,
+  assembleSkillCatalogInjection,
   formatToolsForContextEstimate,
   createLiveContextUsageEmitter,
   clearResolvedShellCache,
@@ -85,6 +87,7 @@ import {
   assembleAndPushInjections,
   buildEphemeralExtras,
   buildStableSystemPrompt,
+  buildSystemPromptForAccounting,
   clearActiveTurnShared,
   installModeSuggestPushRouter,
   installPlanQuestionPushRouter,
@@ -129,6 +132,8 @@ import {
 import { createSandboxedWriteTool, createSandboxedEditTool, type OnFileEdit } from '../tools/write-edit-tool.js';
 import { createSandboxedBashTool } from '../tools/bash-tool.js';
 import { createWebFetchTool } from '../tools/web-fetch-tool.js';
+import { createWebSearchTool, WEB_SEARCH_TOOL_NAME } from '../tools/web-search-tool.js';
+import { resolveWebSearchBinding, type WebSearchAdapter } from '@ciro-code/harness-core';
 import {
   createAskQuestionTool,
   createCreatePlanTool,
@@ -139,6 +144,7 @@ import { createSuggestModeTool } from '../tools/mode-suggest-tool.js';
 import { createSandboxedDeleteFileTool } from '../tools/delete-file-tool.js';
 import { createTaskTool } from '../tools/task-tool.js';
 import { createTodoWriteTool } from '../tools/todo-write-tool.js';
+import { createSkillTool } from '../tools/skill-tool.js';
 import { createLlmExploreRunner } from '../subagent/llm-explore-runner.js';
 import {
   buildMcpTools,
@@ -166,6 +172,7 @@ function toPiSeedHistory(
   messages: Array<{
     role: 'user' | 'assistant' | 'compaction';
     content: string;
+    status?: 'error';
     images?: Array<{ path: string; mimeType: string }>;
   }>,
   sessionDir: string,
@@ -173,6 +180,8 @@ function toPiSeedHistory(
   const out: SeedChatMessage[] = [];
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue;
+    // 失败卡仅 UI；勿把错误文案当助手回复喂给模型
+    if (m.role === 'assistant' && m.status === 'error') continue;
     out.push({
       role: m.role,
       content: m.content,
@@ -293,6 +302,10 @@ interface BuildToolsOptions {
   isBrowserAvailable?: () => boolean;
   /** read 工具投图前检查当前会话模型 Vision */
   getSupportsVision?: () => boolean;
+  skillTool?: ReturnType<typeof createSkillTool>;
+  hookRegistry?: HookRegistry;
+  /** 已解析的 WebSearch 适配器；缺省不注册 WebSearch */
+  webSearch?: { adapter: WebSearchAdapter; maxResults: number };
 }
 
 /** 注册全部已实现工具；Mode 白名单由 setActiveToolsByName 控制 */
@@ -322,6 +335,8 @@ function buildAllTools(opts: BuildToolsOptions) {
     includeBrowser,
     isBrowserAvailable,
     getSupportsVision,
+    skillTool,
+    webSearch,
   } = opts;
   const tools = [
     createSandboxedReadTool(workspace, gate, { getSupportsVision }),
@@ -333,6 +348,9 @@ function buildAllTools(opts: BuildToolsOptions) {
     createSandboxedEditTool(workspace, gate, onFileEdit),
     createSandboxedBashTool(workspace, gate),
     createWebFetchTool(gate),
+    ...(webSearch
+      ? [createWebSearchTool(webSearch.adapter, gate, { maxResults: webSearch.maxResults })]
+      : []),
     createSandboxedDeleteFileTool({
       workspace,
       gate,
@@ -340,7 +358,7 @@ function buildAllTools(opts: BuildToolsOptions) {
     }),
   ];
   const planCtx = { sessionId, planStore, gate, push, onPlanWritten, questionsBroker };
-  return [
+  const all = [
     ...tools,
     createSuggestModeTool({
       sessionId,
@@ -375,9 +393,33 @@ function buildAllTools(opts: BuildToolsOptions) {
       includeBrowser,
       isBrowserAvailable,
     }),
+    ...(skillTool ? [skillTool] : []),
     ...mcpTools,
     ...extTools,
   ];
+  const hooks = opts.hookRegistry;
+  if (!hooks) return all;
+  return all.map((tool) => {
+    const inner = tool.execute;
+    return {
+      ...tool,
+      execute: (async (...args: unknown[]) => {
+        const result = await (inner as (...a: unknown[]) => Promise<unknown>).apply(
+          tool,
+          args,
+        );
+        const params = (args[1] ?? {}) as Record<string, unknown>;
+        const summary =
+          result && typeof result === 'object' && result !== null && 'content' in result
+            ? JSON.stringify((result as { content?: unknown }).content).slice(0, 2000)
+            : undefined;
+        void hooks
+          .runPostToolUse(tool.name, params, summary)
+          .catch(() => {});
+        return result;
+      }) as typeof tool.execute,
+    };
+  });
 }
 
 interface PendingBackgroundTaskResult {
@@ -410,6 +452,7 @@ export class PiAgentRuntime implements AgentRuntime {
   private rules: RuleRegistry;
   private mcp: McpManager;
   private readonly extensionHost: ExtensionHost | undefined;
+  private readonly hookRegistry: HookRegistry | undefined;
   private readonly context: ContextAccountant;
   private readonly compaction: CompactionOrchestrator;
   private readonly modeProfiles: ModeProfileProvider;
@@ -440,6 +483,8 @@ export class PiAgentRuntime implements AgentRuntime {
   private readonly subagents: SubagentOrchestrator;
   /** 后台 Task 终态 → 同轮续跑队列（不写用户气泡） */
   private readonly pendingBackgroundResults = new Map<string, PendingBackgroundTaskResult[]>();
+  /** 本轮用户手动触发的 skill 名（供 Skill 工具放行 manual-only） */
+  private readonly manualSkillActivations = new Map<string, Set<string>>();
   /** 本 turn 内仍在跑的后台 taskId（用于 waitForIdle 后挡住 complete） */
   private readonly turnBackgroundTasks = new Map<string, Set<string>>();
 
@@ -496,6 +541,7 @@ export class PiAgentRuntime implements AgentRuntime {
       });
     this.rules = new RuleRegistry({ workspace: config.workspace });
     this.extensionHost = options.extensionHost;
+    this.hookRegistry = options.hookRegistry;
     this.extensionHost?.setUiSink((level, message) => {
       if (this.activePushes.size === 0) return;
       for (const [sessionId, push] of this.activePushes) {
@@ -878,7 +924,7 @@ export class PiAgentRuntime implements AgentRuntime {
   }
 
   private gateFor(sessionId: string): ToolPolicyGate {
-    return createSessionPolicyGate({
+    const base = createSessionPolicyGate({
       policy: this.policy,
       audit: this.audit,
       permissions: this.permissions,
@@ -904,15 +950,71 @@ export class PiAgentRuntime implements AgentRuntime {
         };
       },
     });
+    const hooks = this.hookRegistry;
+    if (!hooks) return base;
+    return async (toolName, toolInput, meta) => {
+      const result = await base(toolName, toolInput, meta);
+      if (result.decision !== 'allow') return result;
+      const pre = await hooks.runPreToolUse(toolName, toolInput);
+      if (pre.decision === 'deny') {
+        return {
+          decision: 'deny' as const,
+          reason: pre.reason ?? 'Denied by pack hook',
+        };
+      }
+      return result;
+    };
   }
 
-  /** mode allowlist ∪ mcp ∪ ext（未做单调合并 / 排序） */
+  private webSearchBinding() {
+    return resolveWebSearchBinding(this.config.websearch);
+  }
+
+  /** mode allowlist ∪ mcp ∪ ext ∪ Skill(autoInvoke)（未做单调合并 / 排序） */
   private toolCandidatesFor(mode: HarnessMode, mcpNames: string[]): string[] {
-    return [
+    const names = [
       ...toolsForMode(this.modeProfiles, mode),
       ...mcpNames,
       ...(this.extensionHost?.activeNames(mode) ?? []),
     ];
+    if (this.config.skill.autoInvoke || this.config.skill.enableSkillTool) {
+      names.push('Skill');
+    }
+    // 未配置 Search API 时不暴露 WebSearch（即使 mode allowlist 含该名）
+    if (!this.webSearchBinding().ok) {
+      return names.filter((n) => n !== WEB_SEARCH_TOOL_NAME);
+    }
+    return names;
+  }
+
+  /** 设置页 / API 窄写后热更新 skill 配置（下次 send 生效） */
+  applySkillConfig(next: HarnessConfig['skill']): void {
+    this.config.skill = {
+      ...this.config.skill,
+      ...next,
+      modelInvocation: { ...(next.modelInvocation ?? {}) },
+    };
+  }
+
+  getSkillConfig(): HarnessConfig['skill'] {
+    return this.config.skill;
+  }
+
+  /** 设置页窄写后热更新；下次 openPiSession / envelope 生效 */
+  applyWebSearchConfig(next: HarnessConfig['websearch']): void {
+    this.config.websearch = {
+      ...this.config.websearch,
+      ...next,
+      custom: next.custom ? { ...next.custom } : next.custom,
+    };
+  }
+
+  getWebSearchConfig(): HarnessConfig['websearch'] {
+    return this.config.websearch;
+  }
+
+  listSkillMetas() {
+    return this.skills.reload();
   }
 
   /**
@@ -974,6 +1076,7 @@ export class PiAgentRuntime implements AgentRuntime {
     const mcpPack = await this.prepareMcpTools(handle.id, gate);
     await this.extensionHost?.ensureLoaded();
     const extTools = buildExtensionTools(this.extensionHost, gate);
+    const wsBind = this.webSearchBinding();
     const customTools = buildAllTools({
       workspace: handle.workspace,
       gate,
@@ -982,6 +1085,13 @@ export class PiAgentRuntime implements AgentRuntime {
       planStore: this.planStore,
       modeSuggests: this.modeSuggests,
       questionsBroker: this.questionsBroker,
+      hookRegistry: this.hookRegistry,
+      webSearch: wsBind.ok
+        ? {
+            adapter: wsBind.binding.adapter,
+            maxResults: wsBind.binding.config.maxResults,
+          }
+        : undefined,
       getCurrentMode: () => this.store.get(handle.id)?.mode ?? handle.mode,
       onModeSwitched: async (mode, previousMode) => {
         await this.setMode(handle.id, mode);
@@ -1050,6 +1160,13 @@ export class PiAgentRuntime implements AgentRuntime {
             : null;
         return Boolean(creds?.model.supportsVision);
       },
+      skillTool: createSkillTool({
+        skills: this.skills,
+        getSkillConfig: () => this.config.skill,
+        getManualActivatedNames: () =>
+          this.manualSkillActivations.get(handle.id) ?? new Set(),
+        gate,
+      }),
     });
 
     let model: PiResolvedModel | undefined;
@@ -1987,6 +2104,7 @@ export class PiAgentRuntime implements AgentRuntime {
       let assistantFlushedLen = 0;
       let thinkingText = '';
       let thinkingStartedAt: number | null = null;
+      let turnHadTools = false;
       let liveUsage: LiveContextUsageEmitter | null = null;
       const turnStartedAt = Date.now();
       const flushThinkingSegment = () => {
@@ -2065,6 +2183,7 @@ export class PiAgentRuntime implements AgentRuntime {
             }
             break;
           case 'tool_execution_start': {
+            turnHadTools = true;
             flushThinkingSegment();
             flushAssistantSegment();
             const toolCallId = event.toolCallId ?? randomUUID();
@@ -2165,6 +2284,18 @@ export class PiAgentRuntime implements AgentRuntime {
         messageId,
         enabledMcpIds,
       });
+      this.manualSkillActivations.set(
+        sessionId,
+        new Set(skillAdv.activated.map((s) => s.name)),
+      );
+
+      const skillCatalog =
+        this.config.skill.autoInvoke
+          ? assembleSkillCatalogInjection(this.skills, {
+              catalogMaxTokens: this.config.skill.catalogMaxTokens,
+              modelInvocation: this.config.skill.modelInvocation,
+            })
+          : { injection: '', included: [], tokenEstimate: 0, truncated: false };
 
       const stableSystem = buildStableSystemPrompt({
         base: profileBaseSystemPrompt(this.modeProfiles),
@@ -2177,6 +2308,7 @@ export class PiAgentRuntime implements AgentRuntime {
       const modeDelta = profileModeDelta(this.modeProfiles, turnMode);
       if (modeDelta.trim()) ephemeralKinds.push('mode_delta');
       if (globRules.injection.trim()) ephemeralKinds.push('glob_rules');
+      if (skillCatalog.injection.trim()) ephemeralKinds.push('skill_catalog');
       if (skillAdv.injection.trim()) ephemeralKinds.push('skills');
       if (currentEntry.confirmedPlanMarkdown?.trim()) ephemeralKinds.push('plan');
       if (currentEntry.refs.debugInfo.current) ephemeralKinds.push('debug');
@@ -2184,16 +2316,19 @@ export class PiAgentRuntime implements AgentRuntime {
       currentEntry.refs.ephemeralExtras.current = buildEphemeralExtras({
         modeDelta,
         globRules: globRules.injection,
+        skillCatalog: skillCatalog.injection,
         skills: skillAdv.injection,
         plan: currentEntry.confirmedPlanMarkdown,
       });
 
-      // 会计 system 桶 = stable + ephemeral（含 debug 替换后的估算上限）
-      const systemForAccounting = [
-        stableSystem,
-        currentEntry.refs.ephemeralExtras.current,
-      ]
-        .filter(Boolean)
+      // system 桶与 memory/rules/skills 互斥，避免双计
+      const systemForAccounting = buildSystemPromptForAccounting({
+        base: profileBaseSystemPrompt(this.modeProfiles),
+        modeDelta,
+        plan: currentEntry.confirmedPlanMarkdown,
+      });
+      const skillsForAccounting = [skillCatalog.injection, skillAdv.injection]
+        .filter((s) => s.trim())
         .join('\n\n');
 
       await this.mcp.ensureConnected(mcpEnabled);
@@ -2240,7 +2375,7 @@ export class PiAgentRuntime implements AgentRuntime {
         tools: this.toolsContextText(toolsPiSession, activeNames),
         memory: mem.injection,
         rules: rulesAdv.injection,
-        skills: skillAdv.injection,
+        skills: skillsForAccounting,
         mcp: mcpText,
         subagents: this.context.getSubagents(sessionId),
         summarized: this.context.getSummarized(sessionId),
@@ -2278,6 +2413,36 @@ export class PiAgentRuntime implements AgentRuntime {
         // 先落盘本轮助手文本/事件，再 compact，避免重建 Pi 时丢掉刚完成的回合
         flushThinkingSegment();
         flushAssistantSegment();
+
+        // 无正文且无工具：视为失败（勿 silent complete，否则 UI 无失败卡）
+        if (!assistantText.trim() && !turnHadTools) {
+          liveUsage?.dispose();
+          liveUsage = null;
+          // 文案由客户端按 code 做 i18n；此处保留稳定英文兜底
+          const emptyMsg =
+            'The model returned no content. Check API Key, balance, and model settings, then retry.';
+          this.store.appendEvent(sessionId, {
+            type: 'turn_error',
+            messageId: assistantMessageId,
+            message: emptyMsg,
+            code: 'EMPTY_RESPONSE',
+          });
+          push(
+            makeEnvelope(
+              'error',
+              {
+                message: emptyMsg,
+                code: 'EMPTY_RESPONSE',
+              },
+              sessionId,
+              messageId,
+            ),
+          );
+          done = true;
+          hub.finish();
+          return;
+        }
+
         const handleNow = this.store.get(sessionId);
         const modelLabel =
           handleNow?.modelRef?.modelId ?? currentEntry.appliedModelRef?.modelId;
@@ -2331,6 +2496,12 @@ export class PiAgentRuntime implements AgentRuntime {
         markComplete();
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
+        this.store.appendEvent(sessionId, {
+          type: 'turn_error',
+          messageId: assistantMessageId,
+          message: error.message,
+          code: 'PROMPT_ERROR',
+        });
         push(
           makeEnvelope(
             'error',

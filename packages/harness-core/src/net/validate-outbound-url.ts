@@ -66,10 +66,23 @@ export function isBlockedHostOrIp(host: string): boolean {
   return false;
 }
 
+export type OutboundUrlOpts = {
+  stripTrailingSlash?: boolean;
+  /** Ollama / LM Studio 等本地 Provider 允许 loopback */
+  allowLoopback?: boolean;
+};
+
+function isLoopbackHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  return false;
+}
+
 /** 同步静态校验（不解析 DNS）；供 Provider baseUrl 等沿用 */
 export function validateOutboundUrlSync(
   raw: string,
-  opts?: { stripTrailingSlash?: boolean },
+  opts?: OutboundUrlOpts,
 ): UrlValidation {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: false, error: 'URL is required' };
@@ -88,7 +101,9 @@ export function validateOutboundUrlSync(
   const host = parsed.hostname.toLowerCase();
   if (!host) return { ok: false, error: 'URL hostname is required' };
   if (isBlockedHostOrIp(host)) {
-    return { ok: false, error: `URL must not target private/loopback/metadata: ${host}` };
+    if (!(opts?.allowLoopback && isLoopbackHost(host))) {
+      return { ok: false, error: `URL must not target private/loopback/metadata: ${host}` };
+    }
   }
 
   let out = parsed.toString();
@@ -108,16 +123,18 @@ export function validateOutboundUrlSync(
 /** 动态 DNS + 静态；§6.4 完整路径 */
 export async function validateOutboundUrl(
   raw: string,
-  opts?: { stripTrailingSlash?: boolean },
+  opts?: OutboundUrlOpts,
 ): Promise<UrlValidation> {
   const sync = validateOutboundUrlSync(raw, opts);
   if (!sync.ok) return sync;
 
   const host = new URL(sync.url).hostname;
   if (isIP(host)) {
-    return isBlockedHostOrIp(host)
-      ? { ok: false, error: `URL must not target private/loopback/metadata: ${host}` }
-      : sync;
+    if (isBlockedHostOrIp(host)) {
+      if (opts?.allowLoopback && isLoopbackHost(host)) return sync;
+      return { ok: false, error: `URL must not target private/loopback/metadata: ${host}` };
+    }
+    return sync;
   }
 
   try {
@@ -127,6 +144,7 @@ export async function validateOutboundUrl(
     }
     for (const r of records) {
       if (isBlockedHostOrIp(r.address)) {
+        if (opts?.allowLoopback && isLoopbackHost(r.address)) continue;
         return {
           ok: false,
           error: `URL resolves to private/loopback address: ${r.address}`,
@@ -148,7 +166,10 @@ const MAX_REDIRECTS = 5;
 /**
  * 带 SSRF 的 fetch：每次请求与重定向 Location 均校验；超时默认 5s。
  */
-export function createSsrfFetch(timeoutMs = 5000): typeof fetch {
+export function createSsrfFetch(
+  timeoutMs = 5000,
+  opts?: { allowLoopback?: boolean },
+): typeof fetch {
   return async (input, init) => {
     const startUrl =
       typeof input === 'string'
@@ -161,7 +182,9 @@ export function createSsrfFetch(timeoutMs = 5000): typeof fetch {
     let redirectCount = 0;
 
     while (true) {
-      const check = await validateOutboundUrl(current);
+      const check = await validateOutboundUrl(current, {
+        allowLoopback: opts?.allowLoopback,
+      });
       if (!check.ok) throw new Error(check.error);
 
       const controller = new AbortController();

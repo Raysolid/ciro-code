@@ -84,12 +84,25 @@ describe('stream-event-messages', () => {
     let msgs = assistant(id);
     msgs = upsertThoughtDelta(msgs, id, 'plan', 1000);
     msgs = upsertTextDelta(msgs, id, 'partial', 2000);
-    msgs = applyStreamError(msgs, id, 'boom');
+    msgs = applyStreamError(msgs, id, 'boom', 'AUTH');
     const m = msgs[0]!;
     expect(m.status).toBe('error');
-    expect(m.content).toBe('boom');
+    expect(m.content).toBe('partial');
+    expect(m.errorMessage).toBe('boom');
+    expect(m.errorCode).toBe('AUTH');
     expect(m.timeline!.every((i) => i.kind !== 'thought' || i.ended)).toBe(true);
     expect(m.timeline!.every((i) => i.kind !== 'text' || i.ended)).toBe(true);
+  });
+
+  it('error keeps empty content and stores errorMessage only', () => {
+    const id = 'a1';
+    let msgs = assistant(id);
+    msgs = applyStreamError(msgs, id, 'API key invalid', 'AUTH');
+    const m = msgs[0]!;
+    expect(m.status).toBe('error');
+    expect(m.content).toBe('');
+    expect(m.errorMessage).toBe('API key invalid');
+    expect(m.errorCode).toBe('AUTH');
   });
 
   it('complete closes thought+text and marks completed', () => {

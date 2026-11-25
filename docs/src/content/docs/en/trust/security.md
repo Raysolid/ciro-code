@@ -42,11 +42,22 @@ Operations outside the allowlist pause and show an approval modal:
 - **Always allow**: add the pattern to the workspace dynamic allowlist;
 - **Deny**: abort the tool call; the model gets a policy rejection and can try a safer path.
 
+### 4. Feature Pack Trust
+Packs may run local code after you turn them on. **Install ≠ enable ≠ trust**.
+- Official `@ciro-code/ext-*`: enabling is enough.
+- Other packs: Trust first (`ciro pack trust` or Settings), then enable.
+- Details: [Feature packs](/guides/packs/).
+
+### 5. Outbound network tools
+- **WebFetch** fetches a URL as Markdown with SSRF checks (blocks private / loopback targets, strips userinfo, prefers HTTPS).
+- **WebSearch** calls only the Search API you configure (Brave / Tavily / custom); without a key the tool is not registered.
+- Shell `curl` / `wget` / `Invoke-WebRequest` stay blocked by default—use WebFetch instead of asking the model to fetch via bash.
+
 ---
 
 ## Credentials
 
-1. **Local encrypted storage**: workbench keys under `~/.ciro/credentials/`; provider metadata without plaintext keys in `~/.ciro/providers.json`;
+1. **Local encrypted storage**: workbench keys under `~/.ciro/credentials/` (model providers and Search API keys such as `websearch-keys.json`); provider metadata without plaintext keys in `~/.ciro/providers.json`;
 2. **Keep secrets out of Git**: never commit live `.env` files, credentialed configs, or session transcripts;
 3. **Masked diagnostics**: `ciro doctor` and similar commands mask recognized API key patterns.
 

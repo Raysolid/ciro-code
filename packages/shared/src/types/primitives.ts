@@ -1,4 +1,4 @@
-/** SSE 信封 — 与 ciro-chat frontend/src/types/chat.ts 对齐 */
+/** SSE 信封（流式事件统一外壳） */
 export interface SseEnvelope<T = unknown> {
   type: string;
   ts: number;
@@ -71,10 +71,32 @@ export type ThinkingLevel =
   | 'xhigh'
   | 'max';
 
-/** 菜单可选档：OpenAI 兼容拉模 API 不返回 thinking levels，固定四档 */
-export type MenuThinkingLevel = 'low' | 'medium' | 'high' | 'max';
+/**
+ * 菜单可展示档（去掉 off）。
+ * 具体模型可用子集由 supportEfforts 裁剪；未知思考模型回落四档。
+ */
+export type MenuThinkingLevel =
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max';
 
-export const MENU_THINKING_LEVELS: readonly MenuThinkingLevel[] = [
+/** @deprecated 兼容旧名：默认四档回落集 */
+export type LegacyMenuThinkingLevel = 'low' | 'medium' | 'high' | 'max';
+
+export const DISPLAY_EFFORT_LEVELS: readonly MenuThinkingLevel[] = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
+/** 未知思考模型 / 无 catalog 时的默认菜单档 */
+export const MENU_THINKING_LEVELS: readonly LegacyMenuThinkingLevel[] = [
   'low',
   'medium',
   'high',
@@ -83,12 +105,52 @@ export const MENU_THINKING_LEVELS: readonly MenuThinkingLevel[] = [
 
 export const DEFAULT_THINKING_LEVEL: MenuThinkingLevel = 'medium';
 
-/** 将任意 ThinkingLevel 归一到菜单四档 */
-export function toMenuThinkingLevel(level: ThinkingLevel | undefined): MenuThinkingLevel {
-  if (level === 'low' || level === 'medium' || level === 'high' || level === 'max') {
-    return level;
+export const EFFORT_RANK: Record<ThinkingLevel, number> = {
+  off: 0,
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  high: 4,
+  xhigh: 5,
+  max: 6,
+};
+
+const MENU_SET: ReadonlySet<string> = new Set(DISPLAY_EFFORT_LEVELS);
+
+export function isMenuThinkingLevel(value: unknown): value is MenuThinkingLevel {
+  return typeof value === 'string' && MENU_SET.has(value);
+}
+
+/**
+ * 将请求档裁剪到 supportEfforts：命中原样返回；否则向下就近到最高 ≤ 请求档。
+ * supportEfforts 为空时回落 DEFAULT。
+ */
+export function clampEffort(
+  level: ThinkingLevel | undefined,
+  supportEfforts: readonly ThinkingLevel[] | undefined,
+): ThinkingLevel {
+  const efforts = (supportEfforts ?? []).filter((e) => e !== 'off');
+  if (efforts.length === 0) {
+    return toMenuThinkingLevel(level);
   }
-  if (level === 'minimal') return 'low';
-  if (level === 'xhigh') return 'high';
+  const sorted = [...efforts].sort((a, b) => EFFORT_RANK[a] - EFFORT_RANK[b]);
+  if (!level || level === 'off') {
+    return sorted.includes(DEFAULT_THINKING_LEVEL)
+      ? DEFAULT_THINKING_LEVEL
+      : sorted[Math.floor((sorted.length - 1) / 2)]!;
+  }
+  if (sorted.includes(level)) return level;
+  const rank = EFFORT_RANK[level];
+  let best: ThinkingLevel | undefined;
+  for (const e of sorted) {
+    if (EFFORT_RANK[e] <= rank) best = e;
+  }
+  return best ?? sorted[0]!;
+}
+
+/** 将任意 ThinkingLevel 归一到可展示菜单档（无 supportEfforts 时） */
+export function toMenuThinkingLevel(level: ThinkingLevel | undefined): MenuThinkingLevel {
+  if (level && isMenuThinkingLevel(level)) return level;
+  if (level === 'off' || level === undefined) return DEFAULT_THINKING_LEVEL;
   return DEFAULT_THINKING_LEVEL;
 }

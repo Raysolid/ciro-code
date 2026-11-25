@@ -12,6 +12,10 @@ export {
   patchProjectExploreModel,
   type ExploreModelSetting,
 } from './config/patch-project-subagents.js';
+export {
+  patchProjectSkillConfig,
+  type SkillConfigPatch,
+} from './config/patch-project-skill.js';
 export { patchGlobalShellPath } from './config/patch-global-shell.js';
 export {
   loadProfileOverlay,
@@ -42,6 +46,8 @@ export {
   globalConfigPath,
   providersPath,
   providerKeysPath,
+  websearchKeysPath,
+  updateStatePath,
   sessionsRoot,
   recentWorkspacesPath,
   auditDbPath,
@@ -77,14 +83,92 @@ export {
   type MigrateResult,
 } from './paths/migrate-product-dirs.js';
 export {
+  checkForUpdate,
+  shouldSkipStartupUpdateCheck,
+  formatUpdateTip,
+  markUpdateNotified,
+  UPDATE_FETCH_FAILED,
+  type CheckUpdateOptions,
+  type CheckUpdateResult,
+} from './update/check-update.js';
+export {
+  detectInstallSource,
+  upgradeCommandFor,
+  manualUpgradeHints,
+  CLI_PACKAGE_NAME,
+  type InstallMethod,
+  type InstallDetection,
+} from './update/detect-install.js';
+export { runUpgrade, type RunUpgradeOptions, type RunUpgradeResult } from './update/run-upgrade.js';
+export {
+  readUpdateState,
+  writeUpdateState,
+  isUpdateCacheFresh,
+  UPDATE_CHECK_TTL_MS,
+  type UpdateState,
+} from './update/update-state.js';
+export {
+  compareSemver,
+  isNewerVersion,
+  isSafeNpmVersion,
+  parseSemver,
+  sanitizeNpmVersion,
+} from './update/semver.js';
+export {
+  getWebSearchApiKey,
+  setWebSearchApiKey,
+  webSearchKeyStatus,
+  maskApiKey as maskWebSearchApiKey,
+} from './websearch/websearch-keys.js';
+export {
+  resolveWebSearchBinding,
+  isWebSearchAvailable,
+  probeWebSearch,
+  type WebSearchBinding,
+  type ResolveWebSearchResult,
+} from './websearch/resolve-binding.js';
+export {
+  createAdapterForConfig,
+  createBraveAdapter,
+  createTavilyAdapter,
+  createCustomAdapter,
+  type WebSearchHit,
+  type WebSearchAdapter,
+} from './websearch/adapters.js';
+export {
+  patchGlobalWebSearch,
+  getWebSearchPublicView,
+  type WebSearchConfigPatch,
+  type WebSearchPublicView,
+} from './config/patch-global-websearch.js';
+export {
   PackStore,
   isOfficialPackId,
+  isValidPackId,
   assertOfficialPackId,
+  assertValidPackId,
   assertPackVersion,
   parsePackSpec,
+  readPackManifest,
   type PackStoreOptions,
 } from './packs/pack-store.js';
 export { PackContributionRegistry } from './packs/contribution-registry.js';
+export { syncPackExecutables } from './packs/pack-exec-sync.js';
+export {
+  validatePackDirectory,
+  type PackValidateIssue,
+  type PackValidateResult,
+} from './packs/pack-validate.js';
+export {
+  PackMarketplaceStore,
+  readMarketplaceFile,
+  type PackMarketplaceStoreOptions,
+} from './packs/pack-marketplace.js';
+export {
+  HookRegistry,
+  type HookDecision,
+  type PreToolUseResult,
+} from './hooks/hook-registry.js';
 export {
   ExtensionTrustStore,
   type ExtensionTrustStoreOptions,
@@ -97,6 +181,7 @@ export {
   type ExtensionToolRecord,
   type ExtensionContext,
   type ExtensionUiSink,
+  type PackExtensionEntry,
 } from './extensions/extension-host.js';
 export {
   getWorkspaceGitStatus,
@@ -184,10 +269,16 @@ export {
   type PlanQuestionRequest,
 } from './plan/plan-question-broker.js';
 export { SkillRegistry, type SkillMeta, type SkillRegistryOptions } from './skills/skill-registry.js';
+export { allowModelInvoke } from './skills/skill-allow.js';
 export {
   assembleSkillInjection,
   type SkillInjectionResult,
 } from './skills/skill-injector.js';
+export {
+  assembleSkillCatalogInjection,
+  type SkillCatalogResult,
+} from './skills/skill-catalog.js';
+export { readSkillBody, formatSkillBodyBlock } from './skills/skill-body.js';
 export {
   RuleRegistry,
   type RuleMeta,

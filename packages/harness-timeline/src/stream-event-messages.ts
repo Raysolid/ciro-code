@@ -152,14 +152,17 @@ export function applyStreamError(
   messages: ChatMessage[],
   assistantId: string,
   message: string,
+  code?: string,
 ): ChatMessage[] {
+  const trimmedCode = code?.trim() || undefined;
   return updateMessage(
     endActiveText(endActiveThought(messages, assistantId), assistantId),
     assistantId,
     (m) => ({
       ...m,
-      content: message,
       status: 'error',
+      errorMessage: message,
+      errorCode: trimmedCode,
     }),
   );
 }

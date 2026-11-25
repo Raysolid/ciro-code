@@ -17,6 +17,16 @@ describe('path-sandbox', () => {
     expect(() => resolveWorkspacePath(workspace, '../../../etc/passwd')).toThrow(SandboxError);
   });
 
+  it('rejects absolute path outside workspace', () => {
+    if (process.platform === 'win32') {
+      const drive = workspace.match(/^([A-Za-z]):/)?.[1]?.toUpperCase() ?? 'C';
+      const other = drive === 'C' ? 'D:\\Windows\\System32\\drivers\\etc\\hosts' : 'C:\\Windows\\System32\\drivers\\etc\\hosts';
+      expect(() => resolveWorkspacePath(workspace, other)).toThrow(SandboxError);
+    } else {
+      expect(() => resolveWorkspacePath(workspace, '/etc/passwd')).toThrow(SandboxError);
+    }
+  });
+
   it('denies .env files', () => {
     expect(() => assertReadable(workspace, '.env')).toThrow(SandboxError);
   });

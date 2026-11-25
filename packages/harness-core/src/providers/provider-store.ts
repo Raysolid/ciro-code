@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
+  DISPLAY_EFFORT_LEVELS,
   FAMILY_CONTEXT_LIMIT_256K,
+  applyEffortCatalogToModel,
+  getProviderTemplate,
+  resolveModelEffortProfile,
   type AvailableModelGroup,
   type AvailableModelsResponse,
   type CreateProviderRequest,
@@ -80,47 +84,36 @@ function writeJson(path: string, data: unknown, opts?: { mode?: number }): void 
 
 function normalizeModels(models: ProviderModelEntry[] | undefined): ProviderModelEntry[] {
   if (!models?.length) return [];
-  return models.map((m) => ({
-    id: m.id,
-    label: m.label || m.id,
-    enabled: Boolean(m.enabled),
-    contextLimit: m.contextLimit,
-    apiMaxContext: m.apiMaxContext,
-    supportsThinking: m.supportsThinking,
-    supportsVision: m.supportsVision,
-  }));
+  return models.map((m) =>
+    applyEffortCatalogToModel({
+      id: m.id,
+      label: m.label || m.id,
+      enabled: Boolean(m.enabled),
+      contextLimit: m.contextLimit,
+      apiMaxContext: m.apiMaxContext,
+      supportsThinking: m.supportsThinking,
+      supportsVision: m.supportsVision,
+      supportEfforts: m.supportEfforts,
+      defaultEffort: m.defaultEffort,
+    }),
+  );
 }
 
-function templateDefaults(
-  template: CreateProviderRequest['template'],
-): Partial<Pick<ProviderPreset, 'baseUrl' | 'models'>> {
-  switch (template) {
-    case 'deepseek':
-      return {
-        baseUrl: 'https://api.deepseek.com/v1',
-        models: [
-          {
-            id: 'deepseek-chat',
-            label: 'DeepSeek Chat',
-            enabled: false,
-            // 与 DeepSeek Harness pi-ai DEFAULT_CONTEXT_WINDOW 对齐；满窗走 Max+apiMaxContext
-            contextLimit: FAMILY_CONTEXT_LIMIT_256K,
-          },
-        ],
-      };
-    case 'openai':
-      return {
-        baseUrl: 'https://api.openai.com/v1',
-        models: [],
-      };
-    case 'anthropic':
-      return {
-        baseUrl: 'https://api.anthropic.com/v1',
-        models: [],
-      };
-    default:
-      return {};
-  }
+function templateDefaults(template: CreateProviderRequest['template']): Partial<
+  Pick<
+    ProviderPreset,
+    'baseUrl' | 'models' | 'thinkingFormat' | 'allowLoopback' | 'template'
+  >
+> {
+  const def = getProviderTemplate(template);
+  if (!def) return {};
+  return {
+    template: def.id,
+    baseUrl: def.baseUrl,
+    models: def.seedModels ? normalizeModels(def.seedModels) : [],
+    ...(def.thinkingFormat ? { thinkingFormat: def.thinkingFormat } : {}),
+    ...(def.allowLoopback ? { allowLoopback: true } : {}),
+  };
 }
 
 export class ProviderStore {
@@ -220,8 +213,9 @@ export class ProviderStore {
 
   create(input: CreateProviderRequest): ProviderPresetMasked {
     const tpl = templateDefaults(input.template);
+    const allowLoopback = Boolean(input.allowLoopback ?? tpl.allowLoopback);
     const baseUrlRaw = input.baseUrl?.trim() || tpl.baseUrl || '';
-    const urlCheck = validateProviderBaseUrl(baseUrlRaw);
+    const urlCheck = validateProviderBaseUrl(baseUrlRaw, { allowLoopback });
     if (!urlCheck.ok) throw new Error(urlCheck.error);
 
     const id = `prov_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -234,6 +228,11 @@ export class ProviderStore {
       apiFormat: input.apiFormat ?? 'openai-chat-completions',
       auth: input.auth ?? { type: 'bearer' },
       models: normalizeModels(input.models ?? tpl.models),
+      ...(tpl.template ? { template: tpl.template } : {}),
+      ...(input.thinkingFormat ?? tpl.thinkingFormat
+        ? { thinkingFormat: input.thinkingFormat ?? tpl.thinkingFormat }
+        : {}),
+      ...(allowLoopback ? { allowLoopback: true } : {}),
     };
 
     const file = this.readFile();
@@ -261,9 +260,10 @@ export class ProviderStore {
     if (idx < 0) throw new Error(`Provider not found: ${id}`);
 
     const prev = file.providers[idx]!;
+    const allowLoopback = input.allowLoopback ?? prev.allowLoopback ?? false;
     let baseUrl = prev.baseUrl;
     if (input.baseUrl !== undefined) {
-      const urlCheck = validateProviderBaseUrl(input.baseUrl);
+      const urlCheck = validateProviderBaseUrl(input.baseUrl, { allowLoopback });
       if (!urlCheck.ok) throw new Error(urlCheck.error);
       baseUrl = urlCheck.url;
     }
@@ -277,7 +277,13 @@ export class ProviderStore {
       apiFormat: input.apiFormat ?? prev.apiFormat,
       auth: input.auth ?? prev.auth,
       models: input.models !== undefined ? normalizeModels(input.models) : prev.models,
+      allowLoopback: allowLoopback || undefined,
     };
+    if (input.thinkingFormat === null) {
+      delete next.thinkingFormat;
+    } else if (input.thinkingFormat !== undefined) {
+      next.thinkingFormat = input.thinkingFormat;
+    }
     file.providers[idx] = next;
 
     if (file.defaultModelRef?.providerId === id) {
@@ -371,14 +377,27 @@ export class ProviderStore {
       if (!p.enabled) continue;
       const models = p.models
         .filter((m) => m.enabled)
-        .map((m) => ({
-          id: m.id,
-          label: m.label || m.id,
-          contextLimit: m.contextLimit,
-          apiMaxContext: m.apiMaxContext,
-          supportsThinking: m.supportsThinking,
-          supportsVision: m.supportsVision,
-        }));
+        .map((m) => {
+          const profile = resolveModelEffortProfile({
+            modelId: m.id,
+            supportsThinking: m.supportsThinking,
+            supportEfforts: m.supportEfforts,
+            defaultEffort: m.defaultEffort,
+          });
+          const supportEfforts = profile
+            ? DISPLAY_EFFORT_LEVELS.filter((l) => profile.supportEfforts.includes(l))
+            : [];
+          return {
+            id: m.id,
+            label: m.label || m.id,
+            contextLimit: m.contextLimit,
+            apiMaxContext: m.apiMaxContext,
+            supportsThinking: Boolean(profile) || Boolean(m.supportsThinking),
+            supportsVision: m.supportsVision,
+            ...(supportEfforts.length ? { supportEfforts } : {}),
+            ...(profile ? { defaultEffort: profile.defaultEffort } : {}),
+          };
+        });
       if (models.length === 0) continue;
       groups.push({
         providerId: p.id,
@@ -450,9 +469,12 @@ export class ProviderStore {
     if (!provider || !provider.enabled) return null;
     const model = provider.models.find((m) => m.id === ref.modelId && m.enabled);
     if (!model) return null;
-    const apiKey = this.getApiKey(provider.id);
-    if (!apiKey) return null;
-    return { provider, apiKey, model };
+    const stored = this.getApiKey(provider.id);
+    const tpl = getProviderTemplate(provider.template);
+    const keyOptional = Boolean(provider.allowLoopback || tpl?.apiKeyOptional);
+    if (!stored && !keyOptional) return null;
+    // 本地无 Key 时占位，满足 Pi setRuntimeApiKey
+    return { provider, apiKey: stored || 'local', model };
   }
 
   /**

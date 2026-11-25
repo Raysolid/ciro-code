@@ -16,7 +16,7 @@ export const WEB_FETCH_USER_AGENT = 'CiroHarness/0.1';
 export const WEB_FETCH_ACCEPT =
   'text/markdown, text/html;q=0.9, text/plain;q=0.8, */*;q=0.7';
 
-export const WEB_FETCH_DESCRIPTION = `Fetch a public http(s) URL and return truncated readable text (markdown/plain). Private, loopback, and authenticated URLs fail. Prefer gh CLI or a GitHub MCP for GitHub. Use an enabled search MCP to discover URLs; do not use bash curl/wget. Kernel WebFetch is the page reader — do not substitute an MCP fetch tool.`;
+export const WEB_FETCH_DESCRIPTION = `Fetch a public http(s) URL and return truncated readable text (markdown/plain). Private, loopback, and authenticated URLs fail. Prefer gh CLI or a GitHub MCP for GitHub. Use WebSearch (when configured) to discover URLs; do not use bash curl/wget. Kernel WebFetch is the page reader — do not substitute an MCP fetch tool.`;
 
 export type NormalizeUrlResult = { ok: true; url: string } | { ok: false; error: string };
 

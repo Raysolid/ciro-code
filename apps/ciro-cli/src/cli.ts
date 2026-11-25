@@ -2,9 +2,7 @@
 import './suppress-sqlite-warning.js';
 import { Command } from 'commander';
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import {
   AuditLog,
   daemonBaseUrl,
@@ -15,11 +13,15 @@ import {
   loadEffectiveConfig,
   migrateProductDirs,
   PackStore,
+  PackMarketplaceStore,
   parsePackSpec,
   runDoctor,
+  runUpgrade,
   validateConfig,
+  validatePackDirectory,
   SkillRegistry,
 } from '@ciro-code/harness-core';
+import { createInterface } from 'node:readline/promises';
 import type { HarnessMode } from '@ciro-code/harness-shared';
 import { HARNESS_VERSION } from '@ciro-code/harness-shared';
 import { readPackageVersion } from '@ciro-code/harness-shared/package-version';
@@ -345,6 +347,51 @@ program
     if (report.findings.some((f) => f.level === 'warn')) process.exitCode = 0;
   });
 
+async function runUpdateAction(opts: { yes?: boolean }): Promise<void> {
+  const effective = loadEffectiveConfig({ workspace: process.cwd() });
+  const channel = effective.config.updates.channel;
+  const rl =
+    opts.yes || !process.stdin.isTTY
+      ? null
+      : createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const result = await runUpgrade({
+      currentVersion: CLI_VERSION,
+      channel,
+      yes: Boolean(opts.yes),
+      entryUrlOrPath: import.meta.url,
+      confirm: rl
+        ? async (message) => {
+            const ans = await rl.question(`${message} [y/N] `);
+            return /^\s*y(es)?\s*$/i.test(ans);
+          }
+        : undefined,
+    });
+    console.log(result.message);
+    if (!result.upgraded && result.message !== 'Cancelled' && !result.skipped) {
+      process.exitCode = 1;
+    }
+    if (result.message === 'Cancelled') process.exitCode = 0;
+    if (result.check.error && !result.check.latestVersion) process.exitCode = 1;
+  } finally {
+    rl?.close();
+  }
+}
+
+program
+  .command('update')
+  .alias('upgrade')
+  .description('Check npm for a newer @ciro-code/cli and install (no background auto-install)')
+  .option('-y, --yes', 'Install without confirmation')
+  .action(async (opts: { yes?: boolean }) => {
+    try {
+      await runUpdateAction(opts);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
 program
   .command('migrate')
   .description('Copy legacy .pi / ~/.pi/agent data into .ciro / ~/.ciro (does not delete old files)')
@@ -360,11 +407,13 @@ program
     }
   });
 
-const packCmd = program.command('pack').description('Official Feature Packs (@ciro-code/ext-*)');
+const packCmd = program
+  .command('pack')
+  .description('Feature Packs (extension tools + hooks; install ≠ enable ≠ trust)');
 
 packCmd
   .command('list')
-  .description('List installed packs and enable state')
+  .description('List installed packs and enable/trust state')
   .action(() => {
     const store = new PackStore();
     store.ensureLayout();
@@ -373,19 +422,32 @@ packCmd
 
 packCmd
   .command('add')
-  .description('Install an official pack from npm (or --from local dir); does not enable')
-  .argument('<id>', 'Pack id, e.g. @ciro-code/ext-git or @ciro-code/ext-git@0.1.1')
-  .option('--from <path>', 'Local package directory (must contain ciro.pack.json); skips npm')
-  .action((rawId: string, opts: { from?: string }) => {
+  .description('Install a pack from npm, local dir, or git; does not enable')
+  .argument('<id>', 'Pack id, e.g. @ciro-code/ext-git or @acme/ext-lint@0.1.0')
+  .option('--from <pathOrGit>', 'Local dir or git URL (skips npm)')
+  .option('--git-subdir <path>', 'Subdir inside git repo when --from is a git URL', '.')
+  .action((rawId: string, opts: { from?: string; gitSubdir?: string }) => {
     try {
       const store = new PackStore();
       store.ensureLayout();
       const { id, version } = parsePackSpec(rawId);
-      const item = opts.from
-        ? store.addFromDirectory(id, resolve(opts.from))
-        : store.addFromNpm(id, version);
+      let item;
+      if (opts.from) {
+        const from = opts.from;
+        if (/^https?:\/\//i.test(from) || /^git@/i.test(from)) {
+          item = store.addFromGit(id, from, opts.gitSubdir ?? '.');
+        } else {
+          item = store.addFromDirectory(id, resolve(from));
+        }
+      } else {
+        item = store.addFromNpm(id, version);
+      }
       console.log(JSON.stringify(item, null, 2));
-      console.log('[ciro pack] installed (not enabled). Enable in Settings → Feature packs.');
+      if (!item.official && !item.trusted) {
+        console.log(`[ciro pack] installed. Trust before enable: ciro pack trust ${id}`);
+      } else {
+        console.log('[ciro pack] installed (not enabled). Enable in Settings → Feature packs.');
+      }
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
@@ -395,12 +457,141 @@ packCmd
 packCmd
   .command('remove')
   .description('Uninstall a pack')
-  .argument('<id>', 'Pack id, e.g. @ciro-code/ext-smoke')
+  .argument('<id>', 'Pack id')
   .action((id: string) => {
     try {
       const store = new PackStore();
       store.remove(id);
       console.log(JSON.stringify({ ok: true, removed: id }, null, 2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
+packCmd
+  .command('trust')
+  .description('Trust a community pack (required before enabling executable contributions)')
+  .argument('<id>', 'Pack id')
+  .action((id: string) => {
+    try {
+      const store = new PackStore();
+      store.ensureLayout();
+      console.log(JSON.stringify(store.trust(id), null, 2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
+packCmd
+  .command('untrust')
+  .description('Revoke trust (also disables the pack)')
+  .argument('<id>', 'Pack id')
+  .action((id: string) => {
+    try {
+      const store = new PackStore();
+      store.ensureLayout();
+      console.log(JSON.stringify(store.untrust(id), null, 2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
+packCmd
+  .command('enable')
+  .description('Enable an installed pack')
+  .argument('<id>', 'Pack id')
+  .action((id: string) => {
+    try {
+      const store = new PackStore();
+      store.ensureLayout();
+      console.log(JSON.stringify(store.setEnabled(id, true), null, 2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
+packCmd
+  .command('disable')
+  .description('Disable an installed pack')
+  .argument('<id>', 'Pack id')
+  .action((id: string) => {
+    try {
+      const store = new PackStore();
+      store.ensureLayout();
+      console.log(JSON.stringify(store.setEnabled(id, false), null, 2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
+packCmd
+  .command('validate')
+  .description('Validate a pack directory (ciro.pack.json + extension/hooks layout)')
+  .argument('<dir>', 'Pack root directory')
+  .action((dir: string) => {
+    const result = validatePackDirectory(resolve(dir));
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+  });
+
+const packMkt = packCmd.command('marketplace').description('Git pack marketplaces');
+
+packMkt
+  .command('add')
+  .description('Register a git marketplace (repo root must have ciro-pack-marketplace.json)')
+  .argument('<gitUrl>', 'Git URL')
+  .action((gitUrl: string) => {
+    try {
+      const mkt = new PackMarketplaceStore();
+      console.log(JSON.stringify(mkt.add(gitUrl), null, 2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
+packMkt
+  .command('list')
+  .description('List registered marketplaces')
+  .action(() => {
+    const mkt = new PackMarketplaceStore();
+    console.log(JSON.stringify({ marketplaces: mkt.list() }, null, 2));
+  });
+
+packMkt
+  .command('catalog')
+  .description('List packs in a registered marketplace')
+  .argument('<name>', 'Marketplace name')
+  .action((name: string) => {
+    try {
+      const mkt = new PackMarketplaceStore();
+      console.log(JSON.stringify(mkt.catalog(name), null, 2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+  });
+
+packMkt
+  .command('install')
+  .description('Install a pack from a registered marketplace')
+  .argument('<marketplace>', 'Marketplace name')
+  .argument('<packId>', 'Pack id as listed in marketplace')
+  .action((marketplace: string, packId: string) => {
+    try {
+      const store = new PackStore();
+      store.ensureLayout();
+      const mkt = new PackMarketplaceStore();
+      const item = mkt.install(store, marketplace, packId);
+      console.log(JSON.stringify(item, null, 2));
+      if (!item.official && !item.trusted) {
+        console.log(`[ciro pack] installed. Trust before enable: ciro pack trust ${packId}`);
+      }
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;

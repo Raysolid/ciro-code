@@ -48,4 +48,22 @@ describe('SkillRegistry', () => {
     writeSkill(workspace, 'review', `---\nname: review\ndescription: code review\n---\n# Review\n`);
     expect(registry.reload().some((s) => s.name === 'review')).toBe(true);
   });
+
+  it('readRaw / writeRaw round-trips SKILL.md', () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'harness-skill-rw-'));
+    writeSkill(
+      workspace,
+      'review',
+      `---\nname: review\ndescription: old\n---\n# Old\n`,
+    );
+    const registry = new SkillRegistry({ workspace });
+    const before = registry.readRaw('review');
+    expect(before?.raw).toContain('description: old');
+    const next = registry.writeRaw(
+      'review',
+      `---\nname: review\ndescription: new desc\n---\n# New body\n`,
+    );
+    expect(next.description).toBe('new desc');
+    expect(registry.readRaw('review')?.raw).toContain('# New body');
+  });
 });

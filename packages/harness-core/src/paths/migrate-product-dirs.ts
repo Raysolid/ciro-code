@@ -38,6 +38,9 @@ import {
   wsRoot,
 } from './product-paths.js';
 import { resolveShell } from '../sandbox/resolve-shell.js';
+import { detectInstallSource } from '../update/detect-install.js';
+import { readUpdateState } from '../update/update-state.js';
+import { HARNESS_VERSION } from '@ciro-code/harness-shared';
 
 export type DoctorFinding = {
   level: 'ok' | 'warn' | 'info';
@@ -134,6 +137,24 @@ export function runDoctor(opts: { workspace?: string } = {}): DoctorReport {
     findings.push({
       level: 'warn',
       message: `shell resolve failed: ${e instanceof Error ? e.message : String(e)}`,
+    });
+  }
+
+  try {
+    const state = readUpdateState();
+    const install = detectInstallSource();
+    const checked =
+      state.lastCheckedAt > 0
+        ? new Date(state.lastCheckedAt).toISOString()
+        : 'never';
+    findings.push({
+      level: 'info',
+      message: `update: current≈${HARNESS_VERSION} latest=${state.latestVersion ?? 'unknown'} lastChecked=${checked} install=${install.method} channel=${state.channel}`,
+    });
+  } catch (e) {
+    findings.push({
+      level: 'info',
+      message: `update: status unavailable (${e instanceof Error ? e.message : String(e)})`,
     });
   }
 

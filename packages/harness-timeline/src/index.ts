@@ -11,6 +11,16 @@ export {
 
 export type { TranslateFn, MessageVars } from './translate.js';
 export { TOOL_LABEL_KEYS, type ToolLabelKey } from './labels.js';
+export type { Locale, CoreMessageKey, CoreMessages } from './i18n/index.js';
+export {
+  format as formatMessage,
+  coreZh,
+  coreEn,
+  CORE_CATALOG,
+  DEFAULT_LOCALE,
+  createTranslate,
+  isLocale,
+} from './i18n/index.js';
 
 export type { ChatTurn } from './chat-turns.js';
 export { groupChatTurns } from './chat-turns.js';

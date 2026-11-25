@@ -1,4 +1,8 @@
-import type { ProviderModelEntry, ProviderPreset } from '@ciro-code/harness-shared';
+import {
+  applyEffortCatalogToModel,
+  type ProviderModelEntry,
+  type ProviderPreset,
+} from '@ciro-code/harness-shared';
 import { createSsrfFetch } from '../net/validate-outbound-url.js';
 import { validateProviderBaseUrl } from './validate-provider-url.js';
 
@@ -14,21 +18,25 @@ export interface RemoteModelInfo {
  * fullUrl=true 时 baseUrl 即完整端点；否则拼接 /models。
  */
 export async function fetchRemoteModelList(
-  provider: Pick<ProviderPreset, 'baseUrl' | 'fullUrl' | 'auth'>,
+  provider: Pick<ProviderPreset, 'baseUrl' | 'fullUrl' | 'auth' | 'allowLoopback'>,
   apiKey: string | undefined,
   opts?: { fetchImpl?: typeof fetch; timeoutMs?: number },
 ): Promise<{ ok: true; models: RemoteModelInfo[] } | { ok: false; error: string; status?: number }> {
-  const urlCheck = validateProviderBaseUrl(provider.baseUrl);
+  const allowLoopback = Boolean(provider.allowLoopback);
+  const urlCheck = validateProviderBaseUrl(provider.baseUrl, { allowLoopback });
   if (!urlCheck.ok) return { ok: false, error: urlCheck.error };
-  if (!apiKey) return { ok: false, error: 'API Key is required to fetch models' };
+  if (!apiKey && !allowLoopback) {
+    return { ok: false, error: 'API Key is required to fetch models' };
+  }
 
   const base = urlCheck.url.replace(/\/$/, '');
   const endpoint = provider.fullUrl ? base : `${base}/models`;
   const timeoutMs = opts?.timeoutMs ?? 15_000;
-  const fetchImpl = opts?.fetchImpl ?? createSsrfFetch(timeoutMs);
+  const fetchImpl =
+    opts?.fetchImpl ?? createSsrfFetch(timeoutMs, { allowLoopback });
 
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (provider.auth.type === 'bearer') {
+  if (provider.auth.type === 'bearer' && apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
 
@@ -110,14 +118,20 @@ export function mergeFetchedModels(
       else delete next.apiMaxContext;
       byId.set(r.id, next);
     } else {
-      byId.set(r.id, {
-        id: r.id,
-        label: r.label || r.id,
-        enabled: false,
-        ...(r.apiMaxContext !== undefined ? { apiMaxContext: r.apiMaxContext } : {}),
-      });
+      byId.set(
+        r.id,
+        applyEffortCatalogToModel({
+          id: r.id,
+          label: r.label || r.id,
+          enabled: false,
+          ...(r.apiMaxContext !== undefined ? { apiMaxContext: r.apiMaxContext } : {}),
+        }),
+      );
       added += 1;
     }
   }
-  return { models: [...byId.values()], added };
+  return {
+    models: [...byId.values()].map((m) => applyEffortCatalogToModel(m)),
+    added,
+  };
 }

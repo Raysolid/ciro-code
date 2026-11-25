@@ -51,16 +51,47 @@ ciro web -w . -p 5280 --mode ask
 
 ## `ciro pack`
 
-Install official Feature Packs (`@ciro-code/ext-*`). See [Feature packs](/guides/packs/).
+Install and manage Feature Packs. See [Feature packs](/guides/packs/).
+
+| Subcommand | Description |
+|------------|-------------|
+| `add <id>` | Install from npm; `--from <path\|git-url>` uses a local tree or git |
+| `list` | Installed packs, trust, and enabled state |
+| `remove <id>` | Uninstall |
+| `trust` / `untrust <id>` | Required before enabling non-official packs |
+| `enable` / `disable <id>` | Turn the pack on or off |
+| `validate <dir>` | Check a pack folder before `add --from` |
+| `marketplace …` | `add` / `list` / `catalog` / `install` from a git catalog |
 
 ```bash
-ciro pack add @ciro-code/ext-git
+ciro pack add @acme/ext-repo-guard --from ./packs/ext-repo-guard
+ciro pack trust @acme/ext-repo-guard
+ciro pack enable @acme/ext-repo-guard
 ciro pack list
-ciro pack remove @ciro-code/ext-git
 ```
 
-Install does **not** enable the pack — use Settings → Feature packs.  
-Local official tree: `ciro pack add @ciro-code/ext-git --from ./packages/ext-git`.
+Install does not turn a pack on. Official `@ciro-code/ext-*` can be enabled directly; other packs need Trust first (CLI or Settings).
+
+## `ciro update`
+
+Check npm for a newer `@ciro-code/cli` and install it. Alias: `ciro upgrade`. Does **not** auto-install in the background.
+
+| Option | Description |
+|--------|-------------|
+| `-y, --yes` | Install without confirmation |
+
+```bash
+ciro update
+ciro upgrade -y
+```
+
+Startup may run a non-blocking update check (`updates.check` in config). Disable with:
+
+```bash
+CIRO_NO_AUTO_UPDATE=1 ciro web
+```
+
+In TUI, `/check-update` runs the same check without installing.
 
 ## `ciro init`
 

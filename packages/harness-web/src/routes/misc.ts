@@ -3,15 +3,20 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { HARNESS_VERSION, type PlanQuestionAnswer } from '@ciro-code/harness-shared';
 import {
   applyShellConfigOverride,
+  getWebSearchPublicView,
   loadEffectiveConfig,
   listMemoryEntries,
   patchGlobalShellPath,
+  patchGlobalWebSearch,
   patchProjectExploreModel,
   pickFileDialog,
+  probeWebSearch,
   resolveShell,
   validateShellPath,
   type ResolvedShell,
+  type WebSearchConfigPatch,
 } from '@ciro-code/harness-core';
+import type { WebSearchProviderId } from '@ciro-code/harness-shared';
 import type { AppContext } from '../app-context.js';
 
 function shellResolvedPayload(resolved: ResolvedShell) {
@@ -297,6 +302,67 @@ export function registerMiscRoutes(app: Hono, ctx: AppContext): void {
     }
   });
 
+  app.get('/api/v1/config/websearch', (c) => {
+    const effective = loadEffectiveConfig({ workspace: config.workspace });
+    config.websearch = effective.config.websearch;
+    return c.json(getWebSearchPublicView(effective.config.websearch));
+  });
+
+  app.put('/api/v1/config/websearch', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as WebSearchConfigPatch;
+    if (body.provider !== undefined) {
+      const p = body.provider as string;
+      if (p !== 'brave' && p !== 'tavily' && p !== 'custom') {
+        return c.json({ error: 'provider must be brave | tavily | custom' }, 400);
+      }
+    }
+    if (body.maxResults !== undefined) {
+      if (typeof body.maxResults !== 'number' || body.maxResults < 1 || body.maxResults > 20) {
+        return c.json({ error: 'maxResults must be 1–20' }, 400);
+      }
+    }
+    try {
+      const patched = patchGlobalWebSearch({
+        enabled: body.enabled,
+        provider: body.provider as WebSearchProviderId | undefined,
+        maxResults: body.maxResults,
+        custom: body.custom,
+        apiKey: body.apiKey,
+      });
+      const effective = loadEffectiveConfig({ workspace: config.workspace });
+      config.websearch = effective.config.websearch;
+      runtime.applyWebSearchConfig?.(effective.config.websearch);
+      return c.json({
+        ok: true,
+        ...patched.view,
+        configPath: patched.configPath,
+        appliesOn: 'next_session',
+      });
+    } catch (e) {
+      return c.json(
+        { error: e instanceof Error ? e.message : 'Failed to patch websearch config' },
+        500,
+      );
+    }
+  });
+
+  app.post('/api/v1/config/websearch/probe', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { query?: string };
+    const effective = loadEffectiveConfig({ workspace: config.workspace });
+    const result = await probeWebSearch(effective.config.websearch, {
+      query: typeof body.query === 'string' ? body.query : undefined,
+    });
+    if (!result.ok) {
+      return c.json({ ok: false, error: result.error, apiKeyMask: result.apiKeyMask }, 400);
+    }
+    return c.json({
+      ok: true,
+      hitCount: result.hitCount,
+      sample: result.sample,
+      apiKeyMask: result.apiKeyMask,
+    });
+  });
+
   /** 窄写：仅 `subagents.exploreModel` → 项目 `.ciro/config.yaml`；下次 send/Task 生效 */
   app.put('/api/v1/config/subagents', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
@@ -323,20 +389,6 @@ export function registerMiscRoutes(app: Hono, ctx: AppContext): void {
         500,
       );
     }
-  });
-
-  app.get('/api/v1/skills', (c) => {
-    return c.json({
-      items: services.skillRegistry.reload().map((s) => ({
-        name: s.name,
-        description: s.description,
-        path: s.path,
-        source: s.source,
-        triggers: s.triggers,
-        requiresMcp: s.requiresMcp,
-      })),
-      maxInjectTokens: services.skillRegistry.maxInjectTokens,
-    });
   });
 
   app.get('/api/v1/assembly', (c) => {

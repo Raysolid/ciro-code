@@ -1,6 +1,6 @@
 {
   "name": "@ciro-code/cli",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Ciro Code CLI — local harness server (bin: ciro)",
   "license": "MIT",
   "type": "module",
@@ -18,8 +18,8 @@
     "typecheck": "tsc -b --noEmit",
     "dev": "tsx src/cli.ts web --no-open",
     "dev:mock": "tsx src/cli.ts web --no-open --mock",
-    "dev:watch": "tsx watch --exclude \"**/node_modules/**\" --exclude \"**/dist/**\" --exclude \"**/*.tsbuildinfo\" --exclude \"**/harness-ui/dist/**\" src/cli.ts web --no-open",
-    "dev:api:watch": "tsx watch --exclude \"**/node_modules/**\" --exclude \"**/dist/**\" --exclude \"**/*.tsbuildinfo\" --exclude \"**/harness-ui/dist/**\" src/cli.ts web --no-open",
+    "dev:watch": "tsx watch --exclude \"**/node_modules/**\" --exclude \"**/dist/**\" --exclude \"**/*.tsbuildinfo\" src/cli.ts web --no-open",
+    "dev:api:watch": "tsx watch --exclude \"**/node_modules/**\" --exclude \"**/dist/**\" --exclude \"**/*.tsbuildinfo\" src/cli.ts web --no-open",
     "dev:cli": "tsx src/cli.ts",
     "dev:tui": "tsx src/cli.ts tui",
     "dev:tui:mock": "tsx src/cli.ts tui --mock",
@@ -28,7 +28,7 @@
   "dependencies": {
     "@ciro-code/harness-core": "workspace:*",
     "@ciro-code/harness-shared": "workspace:*",
-    "@ciro-code/harness-tui": "0.2.0",
+    "@ciro-code/harness-tui": "0.2.1",
     "@ciro-code/harness-web": "workspace:*",
     "commander": "^13.1.0"
   },

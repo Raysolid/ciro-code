@@ -28,12 +28,18 @@ Ciro Code 在 Web 工作台与终端 TUI 中保持高度一致的键盘驱动体
 | `/new` | - | 开启新会话并重置工作上下文 |
 | `/mode` | `[ask\|plan\|agent\|debug]` | 切换工作模式，例如 `/mode agent` |
 | `/model` | - | 打开模型切换面板 |
+| `/provider` | `[refresh]` | 管理 Provider；别名 `/providers` |
+| `/effort` | `[low\|medium\|high\|…\|off\|status\|reset]` | 模型支持时调整思考力度 |
 | `/session` | `[id]` | 会话列表；别名 `/sessions`、`/resume` |
 | `/compact` | - | 手动压缩上下文，整理历史回合 |
 | `/clear` | - | 清空界面历史显示，不删除磁盘会话 |
 | `/settings` | - | 快速设置：滚动、Vim、主题等 |
 | `/theme` | `[dark\|light]` | 切换明暗主题 |
+| `/lang` | `[zh\|en\|toggle]` | 界面语言；别名 `/locale`、`/language` |
 | `/mcp` | - | 管理本会话 MCP；宜在首条消息前配置 |
+| `/skills` | - | Skills 自动调用与开关；别名 `/skill` |
+| `/packs` | - | Feature Packs（信任 / 启用）；别名 `/pack` |
+| `/check-update` | - | 检查 CLI 更新（不安装）；别名 `/checkupdate` |
 | `/minimal` | - | TUI：退出 Alternate Screen，行内流式输出 |
 | `/fullscreen` | - | TUI：进入全屏 Alternate Screen |
 | `/quit` | - | 退出应用；TUI 别名 `/exit` |

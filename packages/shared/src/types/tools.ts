@@ -14,6 +14,7 @@ export const CANONICAL_TOOL_ORDER = [
   'search_transcript',
   'get_tool_result',
   'WebFetch',
+  'WebSearch',
   'write',
   'edit',
   'delete_file',
@@ -23,6 +24,7 @@ export const CANONICAL_TOOL_ORDER = [
   'propose_plan',
   'TodoWrite',
   'Task',
+  'Skill',
   'SuggestMode',
 ] as const;
 
@@ -39,6 +41,7 @@ export const ASK_TOOLS = [
   'get_tool_result',
   'SuggestMode',
   'WebFetch',
+  'WebSearch',
   'Task',
 ] as const;
 
@@ -66,6 +69,7 @@ export const DEVELOPER_TOOLS = [
   'Task',
   'TodoWrite',
   'WebFetch',
+  'WebSearch',
 ] as const;
 
 /** Debug：Agent 工具 + 仅清本 session debug log 的 delete_file（不含 Task） */
@@ -83,6 +87,7 @@ export const DEBUG_TOOLS = [
   'delete_file',
   'TodoWrite',
   'WebFetch',
+  'WebSearch',
 ] as const;
 
 export type AskToolName = (typeof ASK_TOOLS)[number];

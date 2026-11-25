@@ -184,6 +184,12 @@ export interface AgentRuntime {
    * bash tool description 为直播 getter，下次发给模型的 schema 即对齐新语法。
    */
   refreshBashShellBinding(): { resolved: ResolvedShell };
+  /** Skill 渐进披露配置热更新（下次 send 生效）；可选实现 */
+  applySkillConfig?(next: import('@ciro-code/harness-shared').SkillConfig): void;
+  getSkillConfig?(): import('@ciro-code/harness-shared').SkillConfig;
+  /** WebSearch 配置热更新（下次 open session / envelope 生效） */
+  applyWebSearchConfig?(next: import('@ciro-code/harness-shared').WebSearchConfig): void;
+  getWebSearchConfig?(): import('@ciro-code/harness-shared').WebSearchConfig;
 }
 
 
@@ -201,6 +207,8 @@ export interface CreateRuntimeOptions {
   mcpManager?: McpManager;
   /** §9.2 Extension Host（Trust 后加载） */
   extensionHost?: ExtensionHost;
+  /** §9.4.1 Pack Hooks（Pre/PostToolUse） */
+  hookRegistry?: import('../hooks/hook-registry.js').HookRegistry;
   /** Skills 发现表（须与设置页 GET /api/v1/skills 共用，否则刷新不进对话注入） */
   skillRegistry?: SkillRegistry;
   /** 四模式 Profile 端口（CLI 注入产品 Profile；缺省由 harness-pi 使用 minimal stub） */

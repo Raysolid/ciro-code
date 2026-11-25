@@ -11,7 +11,7 @@
  * Web/TUI 任一仍在线则保留 daemon；最后一个客户端 goodbye（或失联 TTL）后自动退出。
  *
  * 可选环境变量：
- *   CIRO_WORKSPACE  覆盖 -w（默认 ciro 仓库根）
+ *   CIRO_WORKSPACE  覆盖 -w（默认 harness 仓库根）
  *   CIRO_PORT       API 端口（默认 5280；勿用 3080，易落在 Win Hyper-V 排除段）
  *   CIRO_SKIP_BUILD=1  跳过启动前 build（已确认 dist 新鲜时）
  */
@@ -258,12 +258,15 @@ function killTree(child) {
   }
 }
 
-/** 开发态：core/web/cli dist 新于 daemon 启动时间 → 旧进程仍跑旧代码（如 PowerShell 选目录） */
+/** 开发态：core/web/cli/pi dist 新于 daemon 启动时间 → 旧进程仍跑旧代码 */
 function latestRelevantDistMtimeMs() {
   const files = [
     join(root, 'packages', 'harness-core', 'dist', 'workspace', 'pick-directory.js'),
     join(root, 'packages', 'harness-core', 'dist', 'workspace', 'pick-win32-common.js'),
     join(root, 'packages', 'harness-core', 'dist', 'mcp', 'mcp-manager.js'),
+    join(root, 'packages', 'harness-core', 'dist', 'session', 'session-recovery.js'),
+    join(root, 'packages', 'harness-pi', 'dist', 'runtime', 'pi-agent-runtime.js'),
+    join(root, 'packages', 'harness-timeline', 'dist', 'chat-message.js'),
     join(root, 'packages', 'harness-web', 'dist', 'index.js'),
     join(root, 'packages', 'harness-web', 'dist', 'app-context.js'),
     join(root, 'packages', 'harness-web', 'dist', 'routes', 'mcp.js'),

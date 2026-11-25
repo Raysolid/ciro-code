@@ -39,7 +39,9 @@ Ciro Code 是围绕模型的 **Agentic Harness**：模型负责推理，本地�
 | `grep` | 工作区搜索 |
 | `bash` | 执行 Shell；受白名单与审批约束 |
 | `edit` / `write` | 定点修改或创建覆盖；需可写模式 |
-| `WebFetch` / `Task` / 计划类工具 | 视模式额外开放 |
+| `WebFetch` | 将 URL 抓取为 Markdown（含 SSRF 防护）；读页优先用它，不要用 shell `curl` |
+| `WebSearch` | 配置 Search API 后可用；未配置则不注册该工具 |
+| `Task` / 计划类工具 | 视模式额外开放 |
 
 ## 入口与内核
 

@@ -52,6 +52,10 @@ export interface RecoveredChatMessage {
   turnMode?: HarnessMode;
   /** 本轮模型展示名（turn_complete.modelLabel） */
   turnModelLabel?: string;
+  /** 本轮失败（turn_error；resume 失败卡） */
+  status?: 'error';
+  errorMessage?: string;
+  errorCode?: string;
   /** 用户消息图片附件（相对 sessionDir） */
   images?: Array<{ path: string; mimeType: string }>;
   /** role=compaction */
@@ -135,6 +139,8 @@ function isInFlightDeliverAs(value: unknown): value is 'steer' | 'followUp' {
 export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessage[] {
   const out: RecoveredChatMessage[] = [];
   let pending: RecoveredTimelineItem[] = [];
+  /** 顶层 user 之后、本轮 assistant 落盘前：工具进 pending，勿挂上一轮（steer/followUp 不置位） */
+  let awaitingAssistant = false;
   /** 旧 turn_complete 无 mode/modelLabel 时，用事件流上的当前值回填 */
   let runningMode: HarnessMode | undefined;
   let runningModelLabel: string | undefined;
@@ -152,13 +158,8 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
     pending = [];
   };
 
-  const flushPendingToLastAssistant = () => {
+  const pushOrphanAssistantWithPending = () => {
     if (pending.length === 0) return;
-    const last = lastAssistant();
-    if (last) {
-      appendPendingTo(last);
-      return;
-    }
     out.push({
       id: `evt-tools-${out.length}`,
       role: 'assistant',
@@ -168,7 +169,29 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
     pending = [];
   };
 
+  /** awaiting 时保留 pending；否则冲到当前 assistant（无则 orphan） */
+  const flushPendingToLastAssistant = () => {
+    if (pending.length === 0 || awaitingAssistant) return;
+    const last = lastAssistant();
+    if (last) {
+      appendPendingTo(last);
+      return;
+    }
+    pushOrphanAssistantWithPending();
+  };
+
+  const flushPendingAtEnd = () => {
+    if (pending.length === 0) return;
+    if (awaitingAssistant || !lastAssistant()) {
+      pushOrphanAssistantWithPending();
+      awaitingAssistant = false;
+      return;
+    }
+    flushPendingToLastAssistant();
+  };
+
   const ensureAssistant = (id: string): RecoveredChatMessage => {
+    awaitingAssistant = false;
     const existing = out.find((m) => m.role === 'assistant' && m.id === id);
     if (existing) {
       appendPendingTo(existing);
@@ -185,10 +208,9 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
     return msg;
   };
 
-  const pushTimelineItem = (item: RecoveredTimelineItem, messageId?: string) => {
-    if (typeof messageId === 'string' && messageId) {
-      const msg = ensureAssistant(messageId);
-      msg.timeline = [...(msg.timeline ?? []), item];
+  const attachOrPend = (item: RecoveredTimelineItem) => {
+    if (awaitingAssistant) {
+      pending.push(item);
       return;
     }
     const last = lastAssistant();
@@ -197,6 +219,15 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
     } else {
       pending.push(item);
     }
+  };
+
+  const pushTimelineItem = (item: RecoveredTimelineItem, messageId?: string) => {
+    if (typeof messageId === 'string' && messageId) {
+      const msg = ensureAssistant(messageId);
+      msg.timeline = [...(msg.timeline ?? []), item];
+      return;
+    }
+    attachOrPend(item);
   };
 
   for (const event of events) {
@@ -272,19 +303,30 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
       if (workedMs == null && !mode && !modelLabel) continue;
       const msg = messageId
         ? ensureAssistant(messageId)
-        : lastAssistant() ??
-          (() => {
-            const m: RecoveredChatMessage = {
-              id: `evt-worked-${out.length}`,
-              role: 'assistant',
-              content: '',
-            };
-            out.push(m);
-            return m;
-          })();
+        : awaitingAssistant || !lastAssistant()
+          ? ensureAssistant(`evt-worked-${out.length}`)
+          : lastAssistant()!;
       if (workedMs != null) msg.workedMs = workedMs;
       if (mode) msg.turnMode = mode;
       if (modelLabel) msg.turnModelLabel = modelLabel;
+      continue;
+    }
+    if (event.type === 'turn_error') {
+      const messageId = typeof event.messageId === 'string' ? event.messageId : undefined;
+      const errMsg =
+        typeof event.message === 'string' && event.message.trim()
+          ? event.message.trim()
+          : 'Unknown error';
+      const code =
+        typeof event.code === 'string' && event.code.trim() ? event.code.trim() : undefined;
+      const msg = messageId
+        ? ensureAssistant(messageId)
+        : awaitingAssistant || !lastAssistant()
+          ? ensureAssistant(`evt-error-${out.length}`)
+          : lastAssistant()!;
+      msg.status = 'error';
+      msg.errorMessage = errMsg;
+      if (code) msg.errorCode = code;
       continue;
     }
     if (event.type === 'tool_call') {
@@ -300,12 +342,7 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
             ? (event.toolInput as Record<string, unknown>)
             : undefined,
       };
-      const last = lastAssistant();
-      if (last) {
-        last.timeline = [...(last.timeline ?? []), item];
-      } else {
-        pending.push(item);
-      }
+      attachOrPend(item);
       continue;
     }
     if (event.type === 'tool_result') {
@@ -328,8 +365,11 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
         }
         return false;
       };
-      const last = lastAssistant();
-      if (last?.timeline && patchTool(last.timeline)) continue;
+      // awaiting 时禁止 patch 上一轮 assistant
+      if (!awaitingAssistant) {
+        const last = lastAssistant();
+        if (last?.timeline && patchTool(last.timeline)) continue;
+      }
       if (patchTool(pending)) continue;
       const item: RecoveredTimelineTool = {
         kind: 'tool',
@@ -338,11 +378,7 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
         status: isError ? 'error' : 'done',
         preview,
       };
-      if (last) {
-        last.timeline = [...(last.timeline ?? []), item];
-      } else {
-        pending.push(item);
-      }
+      attachOrPend(item);
       continue;
     }
     if (event.type === 'file_edit') {
@@ -358,12 +394,7 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
         truncated: Boolean(event.truncated),
         toolCallId: typeof event.toolCallId === 'string' ? event.toolCallId : undefined,
       };
-      const last = lastAssistant();
-      if (last) {
-        last.timeline = [...(last.timeline ?? []), item];
-      } else {
-        pending.push(item);
-      }
+      attachOrPend(item);
       continue;
     }
     if (event.type !== 'message') continue;
@@ -394,6 +425,7 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
       }
       flushPendingToLastAssistant();
       out.push({ id, role: 'user', content, images });
+      awaitingAssistant = true;
       continue;
     }
     const id =
@@ -412,7 +444,7 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
       ];
     }
   }
-  flushPendingToLastAssistant();
+  flushPendingAtEnd();
   return out;
 }
 

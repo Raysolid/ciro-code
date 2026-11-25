@@ -53,6 +53,10 @@ export function toolLabelParts(
     const target = pageTitleFromPreview(preview) ?? (url ? webFetchHost(url) : undefined);
     return { verb: t(K.verbFetched), target, href };
   }
+  if (name === 'websearch') {
+    const query = webSearchQuery(toolInput, preview);
+    return { verb: t(K.verbWebSearched), target: query };
+  }
   if (name === 'grep' || name === 'search') {
     if (pattern && path) {
       return {
@@ -149,6 +153,7 @@ export function toolGroupSummary(
   let searches = 0;
   let edits = 0;
   let fetches = 0;
+  let webSearches = 0;
   for (const tool of tools) {
     const name = tool.toolName.toLowerCase();
     if (name === 'read' || name === 'read_file' || name === 'list_files' || name === 'ls' || name === 'glob') {
@@ -157,12 +162,15 @@ export function toolGroupSummary(
       searches += 1;
     } else if (name === 'webfetch') {
       fetches += 1;
+    } else if (name === 'websearch') {
+      webSearches += 1;
     } else if (name === 'edit' || name === 'write') {
       edits += 1;
     }
   }
 
   if (fetches === n) return t(K.groupFetched, { n });
+  if (webSearches === n) return t(K.groupWebSearched, { n });
 
   if (reads + searches === n && (reads > 0 || searches > 0)) {
     const parts: string[] = [];
@@ -184,6 +192,24 @@ function webFetchHost(raw: string): string {
   } catch {
     return raw.length > 72 ? `${raw.slice(0, 71)}…` : raw;
   }
+}
+
+function shortenLabel(text: string, max = 72): string {
+  const trimmed = text.trim();
+  if (!trimmed) return trimmed;
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+}
+
+/** WebSearch：入参 query；缺省时从结果预览取首条标题 */
+function webSearchQuery(
+  toolInput?: Record<string, unknown>,
+  preview?: string,
+): string | undefined {
+  const raw = typeof toolInput?.query === 'string' ? toolInput.query : '';
+  if (raw.trim()) return shortenLabel(raw);
+  if (!preview) return undefined;
+  const firstTitle = preview.match(/^\d+\.\s*(.+)$/m)?.[1]?.trim();
+  return firstTitle ? shortenLabel(firstTitle) : undefined;
 }
 
 function pageTitleFromPreview(preview?: string): string | undefined {

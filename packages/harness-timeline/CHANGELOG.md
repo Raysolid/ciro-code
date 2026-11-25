@@ -1,5 +1,13 @@
 # @ciro-code/harness-timeline
 
+## 0.2.1
+
+### Patch Changes
+
+- WebSearch tool and CLI update checks, plus publish-security hardening (update shell injection, path sandbox, pack audit).
+- Updated dependencies
+  - @ciro-code/harness-shared@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes

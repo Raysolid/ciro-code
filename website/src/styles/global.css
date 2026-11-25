@@ -2532,7 +2532,7 @@ html[data-theme='dark'] .modes-hl__tab.is-active {
   }
 }
 
-/* —— ModeScene（对齐 ciro harness-ui 卡片） —— */
+/* —— ModeScene（模式卡片场景） —— */
 .mode-scene {
   height: 100%;
   min-height: 100%;

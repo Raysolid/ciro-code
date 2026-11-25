@@ -6,6 +6,7 @@ import {
   MemoryStore,
   ExtensionHost,
   ExtensionTrustStore,
+  HookRegistry,
   PackStore,
   ProviderStore,
   RuleRegistry,
@@ -13,6 +14,7 @@ import {
   SessionStore,
   ShellAllowlistStore,
   SkillRegistry,
+  syncPackExecutables,
   readRecentWorkspaces,
   type AgentRuntime,
 } from '@ciro-code/harness-core';
@@ -35,6 +37,7 @@ import { registerPackRoutes } from './routes/packs.js';
 import { registerExtensionRoutes } from './routes/extensions.js';
 import { registerGitRoutes } from './routes/git.js';
 import { registerRulesRoutes } from './routes/rules.js';
+import { registerSkillsRoutes } from './routes/skills.js';
 import { registerMcpRoutes } from './routes/mcp.js';
 import { SessionWriteLeaseManager } from './lease/session-write-lease.js';
 
@@ -48,6 +51,7 @@ export interface CreateAppOptions {
   packStore?: PackStore;
   extensionTrustStore?: ExtensionTrustStore;
   extensionHost?: ExtensionHost;
+  hookRegistry?: HookRegistry;
   mcpManager?: McpManager;
   skillRegistry?: SkillRegistry;
   uiDistPath?: string;
@@ -71,14 +75,18 @@ export function createHarnessApp(options: CreateAppOptions) {
       compaction: config.compaction,
     });
   const providerStore = options.providerStore ?? new ProviderStore();
-  const packStore = options.packStore ?? new PackStore();
-  packStore.ensureLayout();
   const extensionTrustStore =
     options.extensionTrustStore ?? new ExtensionTrustStore();
   extensionTrustStore.ensureLayout();
   const extensionHost =
     options.extensionHost ?? new ExtensionHost({ store: extensionTrustStore });
-  void extensionHost.ensureLoaded();
+  const hookRegistry = options.hookRegistry ?? new HookRegistry();
+  const packStore = options.packStore ?? new PackStore();
+  packStore.ensureLayout();
+  const syncExec = () =>
+    syncPackExecutables(packStore, extensionHost, hookRegistry);
+  packStore.setOnChange(syncExec);
+  void syncExec().then(() => extensionHost.ensureLoaded());
 
   const services: AppServices = {
     memoryStore:
@@ -104,6 +112,7 @@ export function createHarnessApp(options: CreateAppOptions) {
       providerStore,
       mcpManager: services.mcpManager,
       extensionHost,
+      hookRegistry,
       skillRegistry: services.skillRegistry,
       shellAllowlist,
       modeProfiles: createMinimalModeProfiles(),
@@ -151,6 +160,7 @@ export function createHarnessApp(options: CreateAppOptions) {
     packStore,
     extensionTrustStore,
     extensionHost,
+    hookRegistry,
     shellAllowlist,
     services,
     getWorkspaceSelected,
@@ -173,6 +183,7 @@ export function createHarnessApp(options: CreateAppOptions) {
   registerExtensionRoutes(app, ctx);
   registerGitRoutes(app, ctx);
   registerRulesRoutes(app, ctx);
+  registerSkillsRoutes(app, ctx);
   registerMcpRoutes(app, ctx);
   registerMemoryRoutes(app, ctx);
   registerFileRoutes(app, ctx);

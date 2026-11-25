@@ -75,6 +75,16 @@ export function providerKeysPath(): string {
   return join(homeRoot(), 'credentials', 'provider-keys.json');
 }
 
+/** WebSearch API keys（按 provider id） */
+export function websearchKeysPath(): string {
+  return join(homeRoot(), 'credentials', 'websearch-keys.json');
+}
+
+/** CLI 更新检查缓存 */
+export function updateStatePath(): string {
+  return join(homeRoot(), 'update-state.json');
+}
+
 export function legacyProviderKeysPath(): string {
   return join(legacyHomeRoot(), 'credentials', 'provider-keys.json');
 }
@@ -131,6 +141,16 @@ export function packsModulesDir(): string {
 
 export function packsEnabledPath(): string {
   return join(packsDir(), 'enabled.json');
+}
+
+/** Pack Trust 白名单 `~/.ciro/packs/trusted.json` */
+export function packsTrustedPath(): string {
+  return join(packsDir(), 'trusted.json');
+}
+
+/** 已注册 git marketplace 列表 `~/.ciro/packs/marketplaces.json` */
+export function packsMarketplacesPath(): string {
+  return join(packsDir(), 'marketplaces.json');
 }
 
 /** Agent Extension 发现根 `~/.ciro/extensions`（§9.2 Trust） */

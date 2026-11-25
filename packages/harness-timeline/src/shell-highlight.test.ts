@@ -51,7 +51,7 @@ describe('formatShellPreview', () => {
 
   it('unwraps a clipped JSON envelope and decodes escapes', () => {
     const text =
-      '[ERROR] COMPILATION ERROR :\r\n[ERROR] /D:/workspace/resume-agent/Foo.java' +
+      '[ERROR] COMPILATION ERROR :\r\n[ERROR] /D:/workspace/demo-project/Foo.java' +
       'x'.repeat(400);
     const raw = JSON.stringify({
       content: [{ type: 'text', text }],

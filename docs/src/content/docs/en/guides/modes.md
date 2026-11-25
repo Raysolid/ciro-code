@@ -12,10 +12,12 @@ description: Ask, Plan, Agent, and Debug—what each mode allows and when to use
 
 | Mode | Intent | Typical tools | You should check |
 |------|--------|---------------|------------------|
-| **Ask** | Explore architecture and docs | `read`, `list_files`, `grep`, read-scoped `bash`, `WebFetch` | No writes; Changes stays empty |
+| **Ask** | Explore architecture and docs | `read`, `list_files`, `grep`, read-scoped `bash`, `WebFetch`, `WebSearch` (when configured) | No writes; Changes stays empty |
 | **Plan** | Design steps before editing | Ask tools + plan tools; source edits blocked | Review phases and blast radius |
-| **Agent** | Implement and verify | `edit`, `write`, allowlisted `bash` | Review Diffs in Changes; approve when prompted |
+| **Agent** | Implement and verify | `edit`, `write`, allowlisted `bash`, plus read/fetch/search tools as needed | Review Diffs in Changes; approve when prompted |
 | **Debug** | Fix failures with minimal blast radius | Read/write/edit + focused probes | Stay on the failing hypothesis |
+
+`WebSearch` appears only after you configure a Search API—see [Providers & models](/customize/providers-models/).
 
 ## Recommended lifecycle
 

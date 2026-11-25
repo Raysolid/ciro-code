@@ -133,6 +133,77 @@ describe('uiMessagesFromEvents', () => {
     ]);
   });
 
+  it('does not attach next-turn tools to previous assistant (WebSearch before body)', () => {
+    const msgs = uiMessagesFromEvents([
+      { type: 'message', ts: 1, role: 'user', content: '这是什么', messageId: 'u1' },
+      { type: 'message', ts: 2, role: 'assistant', content: '天空有积云', messageId: 'a1' },
+      { type: 'turn_complete', ts: 3, messageId: 'a1', workedMs: 7000 },
+      {
+        type: 'message',
+        ts: 4,
+        role: 'user',
+        content: '测试一下联网搜索',
+        messageId: 'u2',
+      },
+      {
+        type: 'tool_call',
+        ts: 5,
+        toolCallId: 'ws1',
+        toolName: 'WebSearch',
+        toolInput: { query: 'super agent' },
+      },
+      {
+        type: 'tool_result',
+        ts: 6,
+        toolCallId: 'ws1',
+        toolName: 'WebSearch',
+        content: '1. Super Agent\n   https://example.com',
+      },
+      {
+        type: 'tool_call',
+        ts: 7,
+        toolCallId: 'ws2',
+        toolName: 'WebSearch',
+        toolInput: { query: 'DeepSeek Super-agent' },
+      },
+      {
+        type: 'tool_result',
+        ts: 8,
+        toolCallId: 'ws2',
+        toolName: 'WebSearch',
+        content: '1. DeepSeek\n   https://example.org',
+      },
+      {
+        type: 'message',
+        ts: 9,
+        role: 'assistant',
+        content: '联网搜索可用。下面是关于 Super Agent 的介绍。',
+        messageId: 'a2',
+      },
+      { type: 'turn_complete', ts: 10, messageId: 'a2', workedMs: 21000 },
+    ]);
+    expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(msgs[1]?.timeline?.some((i) => i.kind === 'tool')).toBe(false);
+    expect(msgs[1]?.content).toBe('天空有积云');
+    expect(msgs[3]?.id).toBe('a2');
+    expect(msgs[3]?.timeline?.filter((i) => i.kind === 'tool')).toEqual([
+      expect.objectContaining({
+        kind: 'tool',
+        id: 'ws1',
+        toolName: 'WebSearch',
+        status: 'done',
+        toolInput: { query: 'super agent' },
+      }),
+      expect.objectContaining({
+        kind: 'tool',
+        id: 'ws2',
+        toolName: 'WebSearch',
+        status: 'done',
+        toolInput: { query: 'DeepSeek Super-agent' },
+      }),
+    ]);
+  });
+
   it('merges same messageId segments interleaved with tools', () => {
     const msgs = uiMessagesFromEvents([
       { type: 'message', ts: 1, role: 'user', content: 'go', messageId: 'u1' },
@@ -219,6 +290,31 @@ describe('uiMessagesFromEvents', () => {
       kind: 'thought',
       text: 'plan next',
       durationSec: 3,
+    });
+  });
+
+  it('reconstructs assistant failure from turn_error', () => {
+    const msgs = uiMessagesFromEvents([
+      { type: 'message', ts: 1, role: 'user', content: '你是什么模型', messageId: 'u1' },
+      {
+        type: 'turn_error',
+        ts: 2,
+        messageId: 'a1',
+        message:
+          'The model returned no content. Check API Key, balance, and model settings, then retry.',
+        code: 'EMPTY_RESPONSE',
+      },
+    ]);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]).toMatchObject({ role: 'user', content: '你是什么模型' });
+    expect(msgs[1]).toMatchObject({
+      id: 'a1',
+      role: 'assistant',
+      status: 'error',
+      errorCode: 'EMPTY_RESPONSE',
+      errorMessage:
+        'The model returned no content. Check API Key, balance, and model settings, then retry.',
+      content: '',
     });
   });
 

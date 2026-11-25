@@ -1,4 +1,6 @@
 export * from './types/index.js';
+export * from './provider-templates.js';
+export * from './model-effort-catalog.js';
 export * from './readonly-bash.js';
 export * from './debug-hitl.js';
 export * from './background-task-hitl.js';

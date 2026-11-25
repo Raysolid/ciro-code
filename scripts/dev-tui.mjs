@@ -9,7 +9,7 @@
  * 顺序：build 依赖包 → node 跑 ciro-cli dist `tui`（stdio inherit，保留 TTY）
  *
  * 可选环境变量：
- *   CIRO_WORKSPACE     覆盖 -w（默认 ciro 仓库根）
+ *   CIRO_WORKSPACE     覆盖 -w（默认 harness 仓库根）
  *   CIRO_SKIP_BUILD=1  跳过启动前 build
  *   CIRO_AGENT_BACKEND=mock  与 --mock 等价
  *

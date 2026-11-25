@@ -96,7 +96,20 @@ tools:
 server:
   port: 5280
   openBrowser: true
+
+# 5. Optional: CLI startup update check (does not auto-install)
+updates:
+  check: true
+  channel: latest
+
+# 6. Optional: WebSearch (tool registers only with a usable key)
+websearch:
+  enabled: true
+  provider: brave   # brave | tavily | custom
+  maxResults: 8
 ```
+
+Search API keys stay under `~/.ciro/credentials/` (for example `websearch-keys.json`), not in this YAML. See [Providers & models](/customize/providers-models/).
 
 ---
 
@@ -109,6 +122,7 @@ server:
 | `ANTHROPIC_API_KEY`| Anthropic Claude inference key | Claude key in Settings |
 | `CIRO_PORT` | Local Web Workbench port | `-p, --port` |
 | `CIRO_TUI_MINIMAL` | Terminal TUI inline streaming output | `--minimal` |
+| `CIRO_NO_AUTO_UPDATE` | Set to `1` to disable startup update check | `updates.check` · [CLI update](/reference/cli/) |
 
 ---
 

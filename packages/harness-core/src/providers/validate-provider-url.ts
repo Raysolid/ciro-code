@@ -6,8 +6,12 @@ import { validateOutboundUrlSync } from '../net/validate-outbound-url.js';
 
 export function validateProviderBaseUrl(
   raw: string,
+  opts?: { allowLoopback?: boolean },
 ): { ok: true; url: string } | { ok: false; error: string } {
-  const r = validateOutboundUrlSync(raw, { stripTrailingSlash: true });
+  const r = validateOutboundUrlSync(raw, {
+    stripTrailingSlash: true,
+    allowLoopback: opts?.allowLoopback,
+  });
   if (!r.ok) {
     return {
       ok: false,

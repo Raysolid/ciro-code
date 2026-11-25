@@ -1,6 +1,6 @@
 {
   "name": "@ciro-code/harness-pi",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Ciro Code Pi agent runtime and tools",
   "license": "MIT",
   "type": "module",

@@ -96,7 +96,20 @@ tools:
 server:
   port: 5280
   openBrowser: true
+
+# 5. 可选：CLI 启动更新预检（不会自动安装）
+updates:
+  check: true
+  channel: latest
+
+# 6. 可选：WebSearch（有可用 Key 时才注册工具）
+websearch:
+  enabled: true
+  provider: brave   # brave | tavily | custom
+  maxResults: 8
 ```
+
+Search API Key 放在 `~/.ciro/credentials/`（如 `websearch-keys.json`），不要写进本 YAML。见 [模型与 Provider](/customize/providers-models/)。
 
 ---
 
@@ -109,6 +122,7 @@ server:
 | `ANTHROPIC_API_KEY`| Anthropic 推理密钥 | 设置页 Claude Key |
 | `CIRO_PORT` | 本地 Web 工作台监听端口 | `-p, --port` |
 | `CIRO_TUI_MINIMAL` | 终端 TUI 使用行内流式输出 | `--minimal` |
+| `CIRO_NO_AUTO_UPDATE` | 设为 `1` 关闭启动更新预检 | `updates.check` · [CLI 更新](/reference/cli/) |
 
 ---
 

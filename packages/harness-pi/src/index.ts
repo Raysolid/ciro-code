@@ -33,3 +33,4 @@ export {
 export { createSuggestModeTool } from './tools/mode-suggest-tool.js';
 export { createSandboxedDeleteFileTool } from './tools/delete-file-tool.js';
 export { createTodoWriteTool } from './tools/todo-write-tool.js';
+export { createSkillTool } from './tools/skill-tool.js';

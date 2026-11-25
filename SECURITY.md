@@ -27,9 +27,10 @@ Configuration and session state live under `.ciro` (workspace) and `~/.ciro` (us
 Outbound traffic is limited to what you enable:
 
 - Model provider APIs (when not using `--mock`)
-- MCP servers, WebFetch, and other tools you configure
+- MCP servers you configure
+- WebFetch (SSRF-checked URL fetch) and WebSearch (only after you configure a Search API key under `~/.ciro/credentials/`)
 
-`ciro web --mock` does not call a real model provider.
+`ciro web --mock` does not call a real model provider. Shell `curl` / `wget` are blocked by default; prefer WebFetch for reading pages.
 
 ## Supported versions
 

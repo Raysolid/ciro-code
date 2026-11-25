@@ -30,7 +30,7 @@ import {
 } from './stream-event-messages.js';
 import type { TranslateFn } from './translate.js';
 
-/** 权限卡（与 UI PermissionPrompt 字段对齐，避免依赖 harness-ui） */
+/** 权限卡（与 Web UI PermissionPrompt 字段对齐，避免依赖 UI 包） */
 export interface PermissionRequestState {
   permissionId: string;
   toolName: string;
@@ -66,7 +66,6 @@ export type ReduceEffect =
   | { type: 'toast'; kind: 'info' | 'success' | 'error'; message: string }
   | { type: 'setMode'; mode: HarnessMode }
   | { type: 'setModelRef'; modelRef: ModelRef | null }
-  | { type: 'setError'; message: string }
   | { type: 'sideEvent'; eventType: string; payload: unknown }
   | {
       type: 'setPlanQuestions';
@@ -305,13 +304,15 @@ export function reduceEvent(
       messages: applyToolCallResult(next.messages, assistantId, p),
     };
   } else if (event.type === 'error') {
-    const msg = (event.payload as { message?: string }).message ?? 'Unknown error';
+    const p = event.payload as { message?: string; code?: string };
+    const msg = p.message ?? 'Unknown error';
+    const code = typeof p.code === 'string' ? p.code : undefined;
     next = {
       ...next,
-      messages: applyStreamError(next.messages, assistantId, msg),
+      messages: applyStreamError(next.messages, assistantId, msg, code),
     };
+    // 失败态已写入 assistant message；勿再发全局 toast
     if (ctx.isFocused) {
-      effects.push({ type: 'setError', message: msg });
       effects.push({ type: 'setPlanQuestions', value: null });
     }
     effects.push({ type: 'onErrorBreak' });

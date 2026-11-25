@@ -13,6 +13,9 @@ import {
   DEFAULT_SKILL_CONFIG,
   DEFAULT_SUBAGENTS_CONFIG,
   DEFAULT_UI_CONFIG,
+  DEFAULT_UPDATES_CONFIG,
+  DEFAULT_WEBSEARCH_CONFIG,
+  DEFAULT_WEBSEARCH_CUSTOM,
   DEVELOPER_TOOLS,
   defaultPresetForMode,
   type AgentBackend,
@@ -27,6 +30,10 @@ import {
   type SkillConfig,
   type SubagentsConfig,
   type UiConfig,
+  type UpdatesConfig,
+  type WebSearchConfig,
+  type WebSearchCustomConfig,
+  type WebSearchProviderId,
 } from '@ciro-code/harness-shared';
 import {
   globalConfigPath,
@@ -65,6 +72,8 @@ export interface ConfigFieldSource {
   ui: ConfigSource;
   subagents: ConfigSource;
   shell: ConfigSource;
+  updates: ConfigSource;
+  websearch: ConfigSource;
 }
 
 export interface EffectiveConfig {
@@ -101,6 +110,10 @@ interface RawConfig {
   subagents?: Partial<SubagentsConfig>;
   /** 仅全局生效；项目 YAML 的 shell 被忽略 */
   shell?: Partial<ShellConfig>;
+  updates?: Partial<UpdatesConfig>;
+  websearch?: Partial<WebSearchConfig> & {
+    custom?: Partial<WebSearchCustomConfig>;
+  };
 }
 
 function readYamlFile(path: string): RawConfig {
@@ -281,11 +294,21 @@ function mergeSkill(
   source: ConfigSource;
 } {
   const { value, source } = pickLayer(project.skill, profile.skill, global.skill);
-  if (!value) return { skill: { ...DEFAULT_SKILL_CONFIG }, source: 'default' };
+  if (!value) {
+    return {
+      skill: { ...DEFAULT_SKILL_CONFIG, modelInvocation: {} },
+      source: 'default',
+    };
+  }
+  const modelInvocation = {
+    ...DEFAULT_SKILL_CONFIG.modelInvocation,
+    ...(value.modelInvocation ?? {}),
+  };
   return {
     skill: {
       ...DEFAULT_SKILL_CONFIG,
       ...value,
+      modelInvocation,
     },
     source,
   };
@@ -331,6 +354,81 @@ function mergeShell(global: RawConfig): { shell: ShellConfig; source: ConfigSour
   return { shell: { path }, source: 'global' };
 }
 
+function parseWebSearchProvider(value: string | undefined): WebSearchProviderId | undefined {
+  if (value === 'brave' || value === 'tavily' || value === 'custom') return value;
+  return undefined;
+}
+
+/** updates 仅全局（启动预检）；项目级忽略 */
+function mergeUpdates(global: RawConfig): { updates: UpdatesConfig; source: ConfigSource } {
+  if (!global.updates) return { updates: { ...DEFAULT_UPDATES_CONFIG }, source: 'default' };
+  return {
+    updates: {
+      check:
+        typeof global.updates.check === 'boolean'
+          ? global.updates.check
+          : DEFAULT_UPDATES_CONFIG.check,
+      channel: DEFAULT_UPDATES_CONFIG.channel,
+    },
+    source: 'global',
+  };
+}
+
+function mergeWebsearch(
+  project: RawConfig,
+  global: RawConfig,
+): { websearch: WebSearchConfig; source: ConfigSource } {
+  const { value, source } = pickLayer(project.websearch, undefined, global.websearch);
+  if (!value) return { websearch: { ...DEFAULT_WEBSEARCH_CONFIG }, source: 'default' };
+  const provider = parseWebSearchProvider(value.provider) ?? DEFAULT_WEBSEARCH_CONFIG.provider;
+  const maxResults =
+    typeof value.maxResults === 'number' && value.maxResults > 0
+      ? Math.min(20, Math.floor(value.maxResults))
+      : DEFAULT_WEBSEARCH_CONFIG.maxResults;
+  const customRaw = value.custom;
+  const custom: WebSearchCustomConfig | undefined = customRaw
+    ? {
+        ...DEFAULT_WEBSEARCH_CUSTOM,
+        ...customRaw,
+        baseUrl: typeof customRaw.baseUrl === 'string' ? customRaw.baseUrl : '',
+        method: customRaw.method === 'GET' ? 'GET' : 'POST',
+        auth:
+          customRaw.auth === 'header' || customRaw.auth === 'query' || customRaw.auth === 'bearer'
+            ? customRaw.auth
+            : 'bearer',
+        queryField:
+          typeof customRaw.queryField === 'string' && customRaw.queryField.trim()
+            ? customRaw.queryField.trim()
+            : DEFAULT_WEBSEARCH_CUSTOM.queryField,
+        resultsPath:
+          typeof customRaw.resultsPath === 'string' && customRaw.resultsPath.trim()
+            ? customRaw.resultsPath.trim()
+            : DEFAULT_WEBSEARCH_CUSTOM.resultsPath,
+        titleKey:
+          typeof customRaw.titleKey === 'string' && customRaw.titleKey.trim()
+            ? customRaw.titleKey.trim()
+            : DEFAULT_WEBSEARCH_CUSTOM.titleKey,
+        urlKey:
+          typeof customRaw.urlKey === 'string' && customRaw.urlKey.trim()
+            ? customRaw.urlKey.trim()
+            : DEFAULT_WEBSEARCH_CUSTOM.urlKey,
+        snippetKey:
+          typeof customRaw.snippetKey === 'string' && customRaw.snippetKey.trim()
+            ? customRaw.snippetKey.trim()
+            : DEFAULT_WEBSEARCH_CUSTOM.snippetKey,
+      }
+    : undefined;
+  return {
+    websearch: {
+      enabled: typeof value.enabled === 'boolean' ? value.enabled : DEFAULT_WEBSEARCH_CONFIG.enabled,
+      provider,
+      maxResults,
+      custom,
+    },
+    source,
+  };
+}
+
 /** Phase 2+ merge：default ← global ← profile ← project ← CLI */
 export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveConfig {
   const workspace = options.workspace ?? process.cwd();
@@ -363,6 +461,8 @@ export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveC
     ui: 'default',
     subagents: 'default',
     shell: 'default',
+    updates: 'default',
+    websearch: 'default',
   };
 
   let mode: HarnessMode = 'ask';
@@ -442,6 +542,10 @@ export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveC
   sources.subagents = subagentsSource;
   const { shell, source: shellSource } = mergeShell(global);
   sources.shell = shellSource;
+  const { updates, source: updatesSource } = mergeUpdates(global);
+  sources.updates = updatesSource;
+  const { websearch, source: websearchSource } = mergeWebsearch(project.raw, global);
+  sources.websearch = websearchSource;
 
   const modelContextLimit =
     project.raw.modelContextLimit ??
@@ -480,6 +584,8 @@ export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveC
     ui,
     subagents,
     shell,
+    updates,
+    websearch,
     modelContextLimit,
     reservedOutputTokens,
   };
@@ -528,6 +634,9 @@ export function validateConfig(effective: EffectiveConfig): {
   }
   if (config.skill.maxInjectTokens <= 0) {
     errors.push('skill.maxInjectTokens must be > 0');
+  }
+  if (config.skill.catalogMaxTokens <= 0) {
+    errors.push('skill.catalogMaxTokens must be > 0');
   }
 
   return { ok: errors.length === 0, errors, warnings };

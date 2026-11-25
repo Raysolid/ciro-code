@@ -16,7 +16,7 @@ Current sidebar and page map for `ciro-code/docs` (Starlight). Historical drafts
 5. Guides narrate; reference is lookup.
 6. Humans use the sidebar; agents use `public/llms.txt`.
 7. Open Core pages list **what is open** only—no contrast tables of closed surfaces.
-8. No Pack authoring / empty SDK chapters; Packs docs = install + enable.
+8. No Pack authoring / empty SDK chapters; Packs docs = **install + trust + enable** (user job). Authoring stays out of the public sidebar.
 
 ## Sidebar groups
 
@@ -27,7 +27,7 @@ Current sidebar and page map for `ciro-code/docs` (Starlight). Historical drafts
 | Surfaces | `surfaces/web-workbench`, `surfaces/terminal-tui` |
 | Workflows | `workflows/explore-codebase`, `plan-a-change`, `implement-and-verify`, `debug-a-failure` |
 | Customize | `customize/chooser`, `guides/rules-skills`, `guides/mcp`, `guides/packs`, `customize/providers-models` |
-| Reference | `reference/cli`, `config`, `shortcuts`, `changelog` |
+| Reference | `reference/cli`, `config`, `shortcuts`, `changelog`（侧栏「最新动态 / What's new」；Kimi 体例：版本+日期 → 功能块 → → 深链 → 此外） |
 | Trust & open source | `trust/security`, `open-core/what-is-open`, `project/contributing` (Open Kernel) |
 | Troubleshooting | `guides/troubleshooting` |
 
@@ -36,3 +36,6 @@ Current sidebar and page map for `ciro-code/docs` (Starlight). Historical drafts
 - P0–P2: narrative IA through customize + security
 - P3: Packs = user install/enable; Open Core = positive open inventory only
 - Post-P3 polish: short how-it-works / overview; real Kernel tool names (`read`/`grep`/`bash`/…); Settings → Models; sessions under `~/.ciro/sessions/`; Packs restore official `--from`
+- Pack community UX (docs): install ≠ enable ≠ trust; community `--from` / git marketplace; success = tools/hooks and/or panels—**still no public authoring chapter**
+- Post-0.2.1 docs: changelog 0.2.x; `ciro update`; WebSearch + WebFetch boundary; `/provider` `/effort` `/lang` `/check-update` `/packs` `/skills`; provider presets + effort
+- What's new：产品叙事时间线；左右栏（左：版本+日期+主题；右：单卡，每项标题行+描述行）；CLI 标题内 `code` 去 chip 样式

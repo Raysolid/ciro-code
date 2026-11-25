@@ -28,12 +28,18 @@ Type `/` in Composer or TUI to complete:
 | `/new` | - | Start a new session and reset working context |
 | `/mode` | `[ask\|plan\|agent\|debug]` | Switch mode, e.g. `/mode agent` |
 | `/model` | - | Open the model switcher |
+| `/provider` | `[refresh]` | Manage providers; alias `/providers` |
+| `/effort` | `[low\|medium\|high\|…\|off\|status\|reset]` | Thinking effort when the model supports it |
 | `/session` | `[id]` | Session picker; aliases `/sessions`, `/resume` |
 | `/compact` | - | Manually compact context and trim history |
 | `/clear` | - | Clear on-screen history; disk sessions kept |
 | `/settings` | - | Quick settings: scroll, Vim, theme |
 | `/theme` | `[dark\|light]` | Switch light / dark theme |
+| `/lang` | `[zh\|en\|toggle]` | UI language; aliases `/locale`, `/language` |
 | `/mcp` | - | Manage session MCP; configure before first message |
+| `/skills` | - | Skills auto-invoke and toggles; alias `/skill` |
+| `/packs` | - | Feature packs (trust / enable); alias `/pack` |
+| `/check-update` | - | Check for a newer CLI (no install); alias `/checkupdate` |
 | `/minimal` | - | TUI: leave alternate screen; inline streaming |
 | `/fullscreen` | - | TUI: enter alternate screen |
 | `/quit` | - | Quit; TUI alias `/exit` |

@@ -10,6 +10,7 @@ import {
   type ContextAccountant,
   type ExtensionHost,
   type ExtensionTrustStore,
+  type HookRegistry,
   type PackStore,
   type ProviderStore,
   type SessionStore,
@@ -69,6 +70,7 @@ export interface AppContext {
   packStore: PackStore;
   extensionTrustStore: ExtensionTrustStore;
   extensionHost: ExtensionHost;
+  hookRegistry: HookRegistry;
   shellAllowlist: ShellAllowlistStore;
   services: AppServices;
   getWorkspaceSelected: () => boolean;

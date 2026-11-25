@@ -61,7 +61,7 @@ const sidebar = [
       { label: 'CLI', translations: { 'zh-CN': '命令行' }, slug: 'reference/cli' },
       { label: 'Config', translations: { 'zh-CN': '配置' }, slug: 'reference/config' },
       { label: 'Shortcuts', translations: { 'zh-CN': '快捷键' }, slug: 'reference/shortcuts' },
-      { label: 'Changelog', translations: { 'zh-CN': '更新日志' }, slug: 'reference/changelog' },
+      { label: "What's new", translations: { 'zh-CN': '最新动态' }, slug: 'reference/changelog' },
     ],
   },
   {

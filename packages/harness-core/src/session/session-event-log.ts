@@ -252,7 +252,7 @@ export class SessionEventLog {
    *
    * 助手一轮会多次 flush `message`（工具前分段 + 收尾），且 tool_* 夹在分段之间。
    * 必须取该 messageId 的**最后**一条 message，并继续包含其后至下一轮 user 之前的
-   * thinking / tool / turn_complete，避免 fork 只剩提问或半截助手。
+   * thinking / tool / turn_complete / turn_error，避免 fork 只剩提问或半截助手。
    *
    * 覆盖 dest 的 events.jsonl；不修改 src。dest 须已 ensureSession。
    */

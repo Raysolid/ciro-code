@@ -1,8 +1,44 @@
-import type { ModelRef } from './primitives.js';
+import type { ModelRef, ThinkingLevel } from './primitives.js';
 
 export type ProviderApiFormat = 'openai-chat-completions';
 
 export type ProviderAuthType = 'bearer';
+
+/** 与 models.dev / OpenCode 常见 id 对齐的精选模板（非全量） */
+export type ProviderTemplateId =
+  | 'openai'
+  | 'anthropic'
+  | 'google'
+  | 'deepseek'
+  | 'moonshotai'
+  | 'alibaba'
+  | 'xai'
+  | 'mistral'
+  | 'zai'
+  | 'nvidia'
+  | 'openrouter'
+  | 'groq'
+  | 'togetherai'
+  | 'fireworks-ai'
+  | 'cerebras'
+  | 'siliconflow'
+  | 'ollama'
+  | 'lmstudio'
+  | 'custom';
+
+/** 对齐 Pi Model.compat.thinkingFormat */
+export type ThinkingFormat =
+  | 'openai'
+  | 'openrouter'
+  | 'together'
+  | 'baseten'
+  | 'deepseek'
+  | 'zai'
+  | 'qwen'
+  | 'chat-template'
+  | 'qwen-chat-template'
+  | 'string-thinking'
+  | 'ant-ling';
 
 export interface ProviderModelEntry {
   /** 请求用真实 model 字符串 */
@@ -18,6 +54,10 @@ export interface ProviderModelEntry {
   supportsThinking?: boolean;
   /** 仅 true → Composer 可粘贴/附加图片 */
   supportsVision?: boolean;
+  /** 该模型接受的思考强度档 */
+  supportEfforts?: ThinkingLevel[];
+  /** 模型默认思考强度（无 session 覆盖时） */
+  defaultEffort?: ThinkingLevel;
 }
 
 export interface ProviderPreset {
@@ -30,6 +70,12 @@ export interface ProviderPreset {
   auth: { type: ProviderAuthType };
   models: ProviderModelEntry[];
   fetchedAt?: string;
+  /** 创建时选用的模板 id（可选） */
+  template?: ProviderTemplateId;
+  /** Pi compat.thinkingFormat；创建时由模板写入 */
+  thinkingFormat?: ThinkingFormat;
+  /** 允许 loopback baseUrl（Ollama / LM Studio） */
+  allowLoopback?: boolean;
 }
 
 /** 落盘 providers.json（不含 apiKey） */
@@ -65,7 +111,9 @@ export interface CreateProviderRequest {
   apiKey?: string;
   models?: ProviderModelEntry[];
   /** 可选模板预填（不强制） */
-  template?: 'deepseek' | 'openai' | 'anthropic' | 'custom';
+  template?: ProviderTemplateId;
+  thinkingFormat?: ThinkingFormat;
+  allowLoopback?: boolean;
 }
 
 export interface UpdateProviderRequest {
@@ -78,6 +126,8 @@ export interface UpdateProviderRequest {
   /** 省略则保留原 Key；空字符串清除 */
   apiKey?: string;
   models?: ProviderModelEntry[];
+  thinkingFormat?: ThinkingFormat | null;
+  allowLoopback?: boolean;
 }
 
 export interface ProviderTestResult {
@@ -95,6 +145,8 @@ export interface AvailableModelItem {
   apiMaxContext?: number;
   supportsThinking?: boolean;
   supportsVision?: boolean;
+  supportEfforts?: ThinkingLevel[];
+  defaultEffort?: ThinkingLevel;
 }
 
 export interface AvailableModelGroup {

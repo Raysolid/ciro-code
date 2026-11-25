@@ -19,6 +19,10 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'compaction';
   content: string;
   status: 'pending' | 'streaming' | 'completed' | 'error';
+  /** 流式 error 事件文案（聊天区失败卡） */
+  errorMessage?: string;
+  /** 流式 error 事件 code（如 AUTH / PROMPT_ERROR） */
+  errorCode?: string;
   /** 本 turn 时间线（thought / text / tool / diff / worked） */
   timeline?: TimelineItem[];
   workedMs?: number;
@@ -28,13 +32,13 @@ export interface ChatMessage {
   turnMode?: HarnessMode;
   /** 本轮模型展示名（完成 footer） */
   turnModelLabel?: string;
-  /** 用户消息图片：本地预览 URL、resume 附件 path；TUI 用 tuiId 查内存库 */
+  /** 用户消息图片：本地预览 URL、resume 附件 path；TUI 用 tuiId 查索引/懒加载 */
   images?: Array<{
     mimeType: string;
     previewUrl?: string;
     path?: string;
     bytes?: number;
-    /** TUI：预览源 id（run-tui historyImages） */
+    /** TUI：预览源 id（run-tui historyImages 索引 → 预览时读盘） */
     tuiId?: number;
   }>;
   /** Confirm/Build 注入的实现回合；时间线渲染 Build 卡 */
@@ -53,6 +57,9 @@ export type ResumeServerMessage = {
   workedMs?: number;
   turnMode?: HarnessMode;
   turnModelLabel?: string;
+  status?: 'error';
+  errorMessage?: string;
+  errorCode?: string;
   images?: Array<{ path: string; mimeType: string }>;
   compaction?: CompactionMarkerMeta;
 };
@@ -78,11 +85,18 @@ export function mapResumeServerMessage(
   const turnModelLabel = m.turnModelLabel?.trim() || undefined;
   const planTitle =
     m.role === 'user' ? planTitleFromBuildMessage(m.content) : undefined;
+  const isError = m.role === 'assistant' && m.status === 'error';
+  const errorMessage = isError
+    ? m.errorMessage?.trim() || m.content.trim() || undefined
+    : undefined;
+  const errorCode = isError ? m.errorCode?.trim() || undefined : undefined;
   return {
     id: m.id,
     role: m.role,
     content: m.content,
-    status: 'completed',
+    status: isError ? 'error' : 'completed',
+    ...(errorMessage ? { errorMessage } : {}),
+    ...(errorCode ? { errorCode } : {}),
     timeline,
     workedMs,
     turnMode: m.turnMode,

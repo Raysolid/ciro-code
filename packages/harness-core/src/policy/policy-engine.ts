@@ -119,7 +119,7 @@ const bashEgressDenyRule: PolicyRule = (ctx) => {
     return {
       decision: 'deny' as PolicyDecision,
       reason:
-        'Outbound bash (curl/wget/Invoke-WebRequest) is denied. Use WebFetch or an enabled search MCP.',
+        'Outbound bash (curl/wget/Invoke-WebRequest) is denied. Use WebFetch or WebSearch (when configured).',
     };
   }
   return null;

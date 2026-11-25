@@ -35,4 +35,26 @@ export function registerPackRoutes(app: Hono, ctx: AppContext): void {
       return c.json({ error: msg }, status);
     }
   });
+
+  app.post('/api/v1/packs/:id/trust', (c) => {
+    const id = decodeURIComponent(c.req.param('id'));
+    try {
+      return c.json(packStore.trust(id));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = msg.includes('not installed') || msg.includes('not found') ? 404 : 400;
+      return c.json({ error: msg }, status);
+    }
+  });
+
+  app.post('/api/v1/packs/:id/untrust', (c) => {
+    const id = decodeURIComponent(c.req.param('id'));
+    try {
+      return c.json(packStore.untrust(id));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = msg.includes('not installed') || msg.includes('not found') ? 404 : 400;
+      return c.json({ error: msg }, status);
+    }
+  });
 }

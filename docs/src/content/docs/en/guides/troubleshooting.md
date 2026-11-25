@@ -50,6 +50,24 @@ Real models need a key or Settings provider. Use `--mock` to skip, or set `DEEPS
 
 Confirm Ask/Plan (read-only) vs Agent; check workspace `permissions` and approval prompts — see [Permissions](/guides/permissions/).
 
+## Pack will not enable
+
+- Says **not trusted** → `ciro pack trust <id>`, then enable — [Feature packs](/guides/packs/).
+- Enabled but the agent never sees the new tool → start a new turn; confirm `ciro pack list` still shows enabled.
+- `--from` rejects the folder → `ciro pack validate <dir>` and fix the id / layout.
+
+## WebSearch missing
+
+- Configure **Settings → Agent → Web search** (or `websearch` in `~/.ciro/config.yaml`) and save a Search API key.
+- Open a **new session**—the tool is not registered until a binding exists.
+- Prefer **WebFetch** for reading a page URL; shell `curl` is blocked by policy — [Providers & models](/customize/providers-models/).
+
+## Update check noise
+
+- Install when ready: `ciro update` or `ciro upgrade -y` — [CLI](/reference/cli/).
+- Silence startup checks: `CIRO_NO_AUTO_UPDATE=1`.
+- TUI-only check: `/check-update` (does not install).
+
 ## ExecutionPolicy errors
 
 ```powershell

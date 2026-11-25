@@ -141,6 +141,37 @@ describe('ProviderStore', () => {
     ).toThrow(/private|loopback|not allowed/i);
   });
 
+  it('allows loopback for ollama template', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-prov-ollama-'));
+    const store = new ProviderStore({
+      providersPath: join(dir, 'providers.json'),
+      keysPath: join(dir, 'keys.json'),
+    });
+    const created = store.create({
+      name: 'Ollama',
+      template: 'ollama',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+    });
+    expect(created.allowLoopback).toBe(true);
+    expect(created.baseUrl).toBe('http://127.0.0.1:11434/v1');
+  });
+
+  it('seeds deepseek template with thinkingFormat', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-prov-ds-'));
+    const store = new ProviderStore({
+      providersPath: join(dir, 'providers.json'),
+      keysPath: join(dir, 'keys.json'),
+    });
+    const created = store.create({
+      name: 'DeepSeek',
+      template: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-x',
+    });
+    expect(created.thinkingFormat).toBe('deepseek');
+    expect(created.models.some((m) => m.id === 'deepseek-reasoner')).toBe(true);
+  });
+
   it('persists across new store instances', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-prov-persist-'));
     const paths = {

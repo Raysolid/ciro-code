@@ -5,6 +5,7 @@
 export const TOOL_LABEL_KEYS = {
   verbRead: 'tool.verb.read',
   verbFetched: 'tool.verb.fetched',
+  verbWebSearched: 'tool.verb.webSearched',
   verbGrepped: 'tool.verb.grepped',
   verbListed: 'tool.verb.listed',
   verbWrote: 'tool.verb.wrote',
@@ -16,6 +17,7 @@ export const TOOL_LABEL_KEYS = {
   targetCommand: 'tool.target.command',
   targetSnapshot: 'tool.target.snapshot',
   groupFetched: 'tool.group.fetched',
+  groupWebSearched: 'tool.group.webSearched',
   groupFile: 'tool.group.file',
   groupFiles: 'tool.group.files',
   groupSearch: 'tool.group.search',

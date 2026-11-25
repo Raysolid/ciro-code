@@ -1,4 +1,4 @@
-import { resolve, relative, normalize, sep } from 'node:path';
+import { resolve, relative, normalize, isAbsolute } from 'node:path';
 import { globalAgentsPath, isGlobalAgentsPath } from '../memory/global-agents.js';
 
 const DENIED_PATTERNS = [
@@ -21,13 +21,14 @@ export class SandboxError extends Error {
   }
 }
 
-/** 将路径解析为 workspace 内的绝对路径，拒绝逃逸 */
+/** 将路径解析为 workspace 内的绝对路径，拒绝逃逸（含 Windows 跨盘符） */
 export function resolveWorkspacePath(workspace: string, inputPath: string): string {
   const wsRoot = resolve(workspace);
   const target = resolve(wsRoot, inputPath);
   const rel = relative(wsRoot, target);
 
-  if (rel.startsWith('..') || rel.startsWith(`..${sep}`)) {
+  // relative 跨盘符时返回绝对路径且不以 `..` 开头，必须单独拦截
+  if (rel.startsWith('..') || isAbsolute(rel)) {
     throw new SandboxError(`Path escapes workspace: ${inputPath}`);
   }
 

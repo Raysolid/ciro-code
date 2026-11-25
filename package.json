@@ -17,7 +17,6 @@
     "typecheck": "turbo run typecheck",
     "pack:cli": "pnpm --filter @ciro-code/cli pack:smoke",
     "pack:audit": "node ./scripts/audit-npm-pack.mjs",
-    "bundle:cli": "node ./scripts/bundle-cli-assets.mjs",
     "build:website": "npm run build --prefix website",
     "build:docs": "npm run check:i18n --prefix docs && npm run build --prefix docs && npm run check:base-links --prefix docs",
     "package:pages": "node scripts/package-pages.mjs",
