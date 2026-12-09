@@ -74,12 +74,29 @@ export function validatePackDirectory(dir: string): PackValidateResult {
     } else {
       try {
         const raw = JSON.parse(readFileSync(hooksPath, 'utf-8')) as {
-          hooks?: { PreToolUse?: unknown; PostToolUse?: unknown };
+          hooks?: Record<string, unknown>;
         };
-        if (!raw.hooks || (!raw.hooks.PreToolUse && !raw.hooks.PostToolUse)) {
+        const knownEvents = [
+          'PreToolUse',
+          'PostToolUse',
+          'SessionStart',
+          'SessionEnd',
+          'Stop',
+          'UserPromptSubmit',
+          'SubagentStart',
+          'SubagentStop',
+        ];
+        const hasAny =
+          raw.hooks &&
+          knownEvents.some((k) => {
+            const v = raw.hooks?.[k];
+            return Array.isArray(v) && v.length > 0;
+          });
+        if (!hasAny) {
           issues.push({
             level: 'warning',
-            message: 'hooks/hooks.json has no PreToolUse/PostToolUse entries',
+            message:
+              'hooks/hooks.json has no known hook entries (Pre/PostToolUse, Session*, Stop, UserPromptSubmit, Subagent*)',
           });
         }
       } catch {

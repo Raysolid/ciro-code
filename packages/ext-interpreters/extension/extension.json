@@ -1,0 +1,6 @@
+{
+  "id": "interpreters",
+  "name": "Interpreters",
+  "version": "0.1.0",
+  "main": "main.mjs"
+}

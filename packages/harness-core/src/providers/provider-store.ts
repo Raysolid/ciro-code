@@ -229,9 +229,13 @@ export class ProviderStore {
       auth: input.auth ?? { type: 'bearer' },
       models: normalizeModels(input.models ?? tpl.models),
       ...(tpl.template ? { template: tpl.template } : {}),
-      ...(input.thinkingFormat ?? tpl.thinkingFormat
-        ? { thinkingFormat: input.thinkingFormat ?? tpl.thinkingFormat }
-        : {}),
+      ...(input.thinkingFormat === null
+        ? {}
+        : input.thinkingFormat
+          ? { thinkingFormat: input.thinkingFormat }
+          : tpl.thinkingFormat
+            ? { thinkingFormat: tpl.thinkingFormat }
+            : {}),
       ...(allowLoopback ? { allowLoopback: true } : {}),
     };
 

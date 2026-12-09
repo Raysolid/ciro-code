@@ -107,9 +107,15 @@ websearch:
   enabled: true
   provider: brave   # brave | tavily | custom
   maxResults: 8
+
+# 7. 可选：官方 Interpreters Pack 语言开关（装并启用该包后生效）
+interpreters:
+  javascript: true   # false → 不向 Agent 暴露 JS 工具
+  python: true       # false → 不向 Agent 暴露 Python 工具
 ```
 
-Search API Key 放在 `~/.ciro/credentials/`（如 `websearch-keys.json`），不要写进本 YAML。见 [模型与 Provider](/customize/providers-models/)。
+Search API Key 放在 `~/.ciro/credentials/`（如 `websearch-keys.json`），不要写进本 YAML。见 [模型与 Provider](/customize/providers-models/)。  
+Interpreters 需先安装并启用 `@ciro-code/ext-interpreters`，见 [Feature Packs](/guides/packs/)。
 
 ---
 

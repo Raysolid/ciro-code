@@ -30,6 +30,62 @@ describe('finalizeTurnMessages', () => {
     expect(out.workedMs).toBe(3500);
     expect(out.messages[0]?.status).toBe('completed');
   });
+
+  it('keeps background shell and subagent running after normal turn finalize', () => {
+    const messages: ChatMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'ok',
+        status: 'streaming',
+        timeline: [
+          {
+            kind: 'tool',
+            id: 't1',
+            toolName: 'bash',
+            status: 'running',
+            background: true,
+            shellId: 'sh1',
+            toolInput: { command: 'sleep 60', description: 'long job' },
+          },
+          {
+            kind: 'subagent',
+            id: 'sa1',
+            taskId: 'task-1',
+            subagentType: 'explore',
+            title: 'Explore repo',
+            status: 'running',
+            background: true,
+          },
+          {
+            kind: 'tool',
+            id: 't2',
+            toolName: 'read',
+            status: 'running',
+          },
+        ],
+      },
+    ];
+    const out = finalizeTurnMessages({
+      messages,
+      assistantId: 'a1',
+      turnStartedAt: 1000,
+      now: 2000,
+    });
+    const tl = out.messages[0]?.timeline ?? [];
+    expect(tl.find((i) => i.kind === 'tool' && i.id === 't1')).toMatchObject({
+      status: 'running',
+      background: true,
+      shellId: 'sh1',
+    });
+    expect(tl.find((i) => i.kind === 'subagent' && i.id === 'sa1')).toMatchObject({
+      status: 'running',
+      background: true,
+    });
+    expect(tl.find((i) => i.kind === 'tool' && i.id === 't2')).toMatchObject({
+      status: 'done',
+    });
+  });
 });
 
 describe('interruptLocalSlice', () => {

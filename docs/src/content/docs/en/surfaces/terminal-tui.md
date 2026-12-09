@@ -24,7 +24,7 @@ Common flags: `--mode`, `--mock`, `--profile`, `--minimal`. For no alternate scr
 - Type natural-language tasks; `@` to mention files; `/` for commands such as `/help`
 - `Shift+Tab` cycles Ask / Plan / Agent / Debug
 - `Esc` stops the current turn
-- Tool calls and replies stream in the same session
+- Tool calls and replies stream in the same session; long commands can run in the background with live output on the command card, and you can stop them when needed
 
 Full table: [Shortcuts](/reference/shortcuts/).
 
@@ -34,7 +34,7 @@ Full table: [Shortcuts](/reference/shortcuts/).
 |------------|-----|-----|
 | Modes / permissions / workspace policy | ✓ | ✓ |
 | Fullscreen session, `--continue` | ✓ | Session list in the sidebar |
-| Side-by-side Changes, Settings UI | Limited or none | ✓ |
+| Side-by-side Changes, Settings UI | Limited | ✓ |
 | Graphical provider / pack setup | Limited | ✓ |
 
 For careful diff review or provider setup, use the [Web workbench](/surfaces/web-workbench/): `ciro web`. Avoid conflicting concurrent instances on the same workspace unless you intentionally use `--allow-concurrent` / `--local`.

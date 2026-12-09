@@ -3,9 +3,11 @@ title: Feature Packs
 description: 安装、信任并启用 Feature Pack（Agent 工具与钩子）。
 ---
 
-Feature Pack 装在 `~/.ciro/packs/`，可为 Agent 增加**工具**（`ext:*`）和**钩子**（例如在命令真正执行前拦住）。
+Feature Pack 装在 `~/.ciro/packs/`，可为 Agent 增加**工具**（`ext:*`）和**钩子**（在会话开合、工具调用前后、提示提交、回合收尾、子代理起止等时刻插手）。
 
 **例如：** 团队维护 `@acme/ext-repo-guard`——(1) 用钩子拒绝匹配 `git push --force` 的 `bash`；(2) 注册 `ext:repo-guard:verify`，让 Agent 在提 PR 前一键跑你们惯用的 `lint` + `typecheck`。
+
+**官方 Interpreters：** 启用 `@ciro-code/ext-interpreters` 后，Agent 可在工作区里直接跑一小段 JavaScript / Python，或执行仓库里的脚本文件——适合快速核对，不必先手写一整条 shell。Ask / Plan 不会暴露这些写入向工具。
 
 若在比较 Pack 与其他扩展方式，先看 [如何选择扩展方式](/customize/chooser/)。
 
@@ -71,9 +73,10 @@ ciro pack enable @acme/ext-repo-guard
 ## 成功时你应看到
 
 - `ciro pack list` 显示已信任且已启用  
-- Agent 模式里能调用该包注册的 `ext:…` 工具（例如 `ext:repo-guard:verify`）  
+- Agent 模式里能调用该包注册的 `ext:…` 工具（例如 `ext:repo-guard:verify`，或 Interpreters 的脚本工具）  
 - 被钩子拦住的危险命令不会执行，Agent 会收到明确的拒绝原因  
 - 官方 `@ciro-code/ext-git`：启用后工作台出现 Git 面板  
+- 官方 `@ciro-code/ext-interpreters`：Agent 模式下可跑工作区内的 JS / Python（可在配置里关掉其中一种语言）  
 - `ciro pack disable …` 之后，这些工具、钩子与面板不再出现在后续会话里  
 
 ## 失败时

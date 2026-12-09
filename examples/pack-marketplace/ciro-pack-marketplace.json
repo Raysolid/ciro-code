@@ -6,6 +6,11 @@
       "name": "@ciro-code/ext-smoke",
       "source": "../../packages/ext-smoke",
       "description": "Official smoke pack (extension + hooks dogfood)"
+    },
+    {
+      "name": "@ciro-code/ext-interpreters",
+      "source": "../../packages/ext-interpreters",
+      "description": "Host Node/Python runners as ext tools (config + probe gated)"
     }
   ]
 }

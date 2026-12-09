@@ -22,6 +22,7 @@ import type {
   ModeProfileProvider,
 } from '@ciro-code/harness-shared';
 import type { SessionStore } from '../session/session-store.js';
+import type { ShellJobSnapshot } from '../sandbox/shell-job-registry.js';
 import type { AuditLog } from '../audit/audit-log.js';
 import type { PermissionBroker } from '../permission/permission-broker.js';
 import type { ShellAllowlistStore } from '../permission/shell-allowlist-store.js';
@@ -170,6 +171,8 @@ export interface AgentRuntime {
   rejectFileChange(sessionId: string, path: string): FileChangeRecord;
   /** Phase 4.3：abort 隐藏子运行 */
   abortSubagent(parentSessionId: string, taskId: string): Promise<boolean>;
+  listShells(sessionId: string): ShellJobSnapshot[];
+  abortShell(sessionId: string, shellId: string): boolean;
   listSubagents(parentSessionId: string): SubagentRunMeta[];
   getSubagent(parentSessionId: string, taskId: string): SubagentRunView | null;
   clearSubagents(parentSessionId: string): void;

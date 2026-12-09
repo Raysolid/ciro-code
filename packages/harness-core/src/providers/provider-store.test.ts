@@ -172,6 +172,32 @@ describe('ProviderStore', () => {
     expect(created.models.some((m) => m.id === 'deepseek-reasoner')).toBe(true);
   });
 
+  it('honors thinkingFormat null on create and clears on update', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-prov-tf-'));
+    const store = new ProviderStore({
+      providersPath: join(dir, 'providers.json'),
+      keysPath: join(dir, 'keys.json'),
+    });
+    const created = store.create({
+      name: 'DeepSeek',
+      template: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-x',
+      thinkingFormat: null,
+    });
+    expect(created.thinkingFormat).toBeUndefined();
+
+    const withFormat = store.create({
+      name: 'DeepSeek 2',
+      template: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-y',
+    });
+    expect(withFormat.thinkingFormat).toBe('deepseek');
+    const cleared = store.update(withFormat.id, { thinkingFormat: null });
+    expect(cleared.thinkingFormat).toBeUndefined();
+  });
+
   it('persists across new store instances', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-prov-persist-'));
     const paths = {

@@ -59,6 +59,10 @@ Default: await explore. Use \`run_in_background: true\` to continue in the same 
 - \`Task\` for explore or verify. Default awaits the summary; \`run_in_background: true\` continues other work in the same turn.
 - \`TodoWrite\` for multi-step work (at most one item in progress).
 
+## Shell
+
+\`bash\` blocks for \`block_until_ms\` (default 30000). \`0\` backgrounds immediately. Poll with \`AwaitShell\`. Do not \`sleep\` to wait on a background command.
+
 ## Workflow
 
 1. Follow base working principles.
@@ -202,6 +206,10 @@ If a request conflicts with the active mode, say briefly what you cannot do, cal
 
 - \`Task\` for explore or verify. Default awaits the summary; \`run_in_background: true\` continues other work in the same turn.
 - \`TodoWrite\` for multi-step work (at most one item in progress).
+
+## Shell
+
+\`bash\` blocks for \`block_until_ms\` (default 30000). \`0\` backgrounds immediately. Poll with \`AwaitShell\`. Do not \`sleep\` to wait on a background command.
 
 ## Workflow
 

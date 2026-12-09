@@ -22,12 +22,12 @@ Default URL: `http://127.0.0.1:5280` (override with `-p`). Health: `GET /health`
 |------|---------|
 | Sidebar | Workspace, session list, new chat |
 | Mode bar | Ask · Plan · Agent · Debug |
-| Main thread | Thinking, tool calls, replies |
-| Right pane | Files, **Changes** (diffs), and related panels |
+| Main thread | Thinking, tool calls, replies; command cards can follow live output |
+| Right pane | Files, **Changes** (diffs), and a read-only terminal when you need it |
 | Composer | Send messages; `/` commands, `@` file mentions |
 | Settings | Models, permissions, MCP, Feature packs |
 
-Until a workspace is selected, the composer stays locked.
+Until a workspace is selected, the composer stays locked. Long commands can run in the background—progress stays on the thread, and you can stop them anytime.
 
 ## A typical loop
 

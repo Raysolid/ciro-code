@@ -348,6 +348,8 @@ export interface TokenPayload {
 export interface ToolCallStartPayload {
   toolCallId: string;
   toolName: string;
+  /** UI 展示名（扩展工具 displayName）；缺省则前端按 toolName 推导 */
+  toolLabel?: string;
   toolInput?: Record<string, unknown>;
 }
 
@@ -356,6 +358,9 @@ export interface ToolCallResultPayload {
   toolName: string;
   resultPreview?: string;
   isError?: boolean;
+  /** 进程已转入后台，时间线保持 running */
+  background?: boolean;
+  shellId?: string;
 }
 
 export interface CompletePayload {

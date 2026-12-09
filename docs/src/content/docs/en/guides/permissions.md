@@ -61,6 +61,8 @@ When the agent attempts to execute an unlisted command or touch an edge path, th
 - **Always Allow**: Appends the command pattern to the active workspace's allowlist.
 - **Deny**: Rejects the execution. The agent receives a rejection message and seeks an alternative plan.
 
+Long-running commands can keep going in the background: watch the stream advance, or stop them when you are done—without freezing the whole turn.
+
 ---
 
 ## Network Egress Boundaries

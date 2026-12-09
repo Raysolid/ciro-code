@@ -46,9 +46,15 @@ export interface ToolTimelineItem {
   kind: 'tool';
   id: string;
   toolName: string;
+  /** 可选展示名（扩展工具 displayName） */
+  toolLabel?: string;
   status: 'running' | 'done' | 'error';
   toolInput?: Record<string, unknown>;
   preview?: string;
+  /** 已转入后台、进程仍在 */
+  background?: boolean;
+  shellId?: string;
+  startedAt?: number;
 }
 
 export interface DiffTimelineItem {
@@ -147,6 +153,7 @@ export interface ResumeTimelineTool {
   kind: 'tool';
   id: string;
   toolName: string;
+  toolLabel?: string;
   status: 'done' | 'error';
   preview?: string;
   toolInput?: Record<string, unknown>;
@@ -192,7 +199,7 @@ export type ResumeTimelineItem =
 
 export const PLAN_TOOL_NAMES = new Set(['CreatePlan', 'UpdatePlan', 'propose_plan']);
 /** 进度走 PlanPanel / plan_updated，不进时间线工具行或 Plan 卡 */
-export const SILENT_TOOL_NAMES = new Set(['TodoWrite']);
+export const SILENT_TOOL_NAMES = new Set(['TodoWrite', 'AwaitShell']);
 
 /** 从 CreatePlan 工具结果预览解析 planId */
 export function planIdFromPreview(preview?: string): string | undefined {
@@ -412,6 +419,7 @@ function mapResumeTool(item: ResumeTimelineTool, opts?: MapResumeTimelineOpts): 
     kind: 'tool',
     id: item.id,
     toolName: item.toolName,
+    ...(item.toolLabel?.trim() ? { toolLabel: item.toolLabel.trim() } : {}),
     status: item.status,
     preview: item.preview,
     toolInput: item.toolInput,

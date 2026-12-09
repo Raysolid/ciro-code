@@ -32,6 +32,23 @@ describe('loadEffectiveConfig', () => {
     expect(effective.sources.mode).toBe('cli');
   });
 
+  it('defaults interpreters to both enabled; project can disable one', () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'harness-cfg-interp-'));
+    const bare = loadEffectiveConfig({ workspace });
+    expect(bare.config.interpreters).toEqual({ javascript: true, python: true });
+    expect(bare.sources.interpreters).toBe('default');
+
+    mkdirSync(join(workspace, '.ciro'), { recursive: true });
+    writeFileSync(
+      join(workspace, '.ciro', 'config.yaml'),
+      `interpreters:\n  javascript: false\n  python: true\n`,
+    );
+    const effective = loadEffectiveConfig({ workspace });
+    expect(effective.config.interpreters.javascript).toBe(false);
+    expect(effective.config.interpreters.python).toBe(true);
+    expect(effective.sources.interpreters).toBe('project');
+  });
+
   it('reads legacy .pi config with warning', () => {
     const workspace = mkdtempSync(join(tmpdir(), 'harness-cfg-legacy-'));
     mkdirSync(join(workspace, '.pi'), { recursive: true });

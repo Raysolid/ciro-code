@@ -43,9 +43,10 @@ Operations outside the allowlist pause and show an approval modal:
 - **Deny**: abort the tool call; the model gets a policy rejection and can try a safer path.
 
 ### 4. Feature Pack Trust
-Packs may run local code after you turn them on. **Install ≠ enable ≠ trust**.
+Packs may run local code after you turn them on (including hooks and script-style tools). **Install ≠ enable ≠ trust**.
 - Official `@ciro-code/ext-*`: enabling is enough.
 - Other packs: Trust first (`ciro pack trust` or Settings), then enable.
+- Hooks only fire for packs you have enabled; nothing intervenes until you switch them on.
 - Details: [Feature packs](/guides/packs/).
 
 ### 5. Outbound network tools

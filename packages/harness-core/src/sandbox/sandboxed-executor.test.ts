@@ -2,8 +2,24 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { decodeShellBuffer, runSandboxed } from './sandboxed-executor.js';
+import { buildRestrictedEnv, decodeShellBuffer, runSandboxed } from './sandboxed-executor.js';
 import { resolveShell, type ResolvedShell } from './resolve-shell.js';
+
+describe('buildRestrictedEnv', () => {
+  it('strips common cloud / LLM credentials', () => {
+    const prev = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = 'sk-leak';
+    try {
+      const env = buildRestrictedEnv({ CIRO_HOOK_EVENT: 'PreToolUse' });
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(env.CIRO_HOOK_EVENT).toBe('PreToolUse');
+      expect(env.PATH).toBe(process.env.PATH);
+    } finally {
+      if (prev === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prev;
+    }
+  });
+});
 
 describe('decodeShellBuffer', () => {
   it('keeps valid utf-8', () => {

@@ -1,0 +1,12 @@
+{
+  "name": "@ciro-code/ext-interpreters",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official Pack: run_javascript / run_python via host interpreters (not kernel tools)",
+  "type": "module",
+  "files": [
+    "ciro.pack.json",
+    "extension",
+    "README.md"
+  ]
+}

@@ -314,6 +314,37 @@ describe('SubagentOrchestrator', () => {
     expect(result.ok).toBe(false);
   });
 
+  it('abortTask with wrong parentSessionId is a no-op', async () => {
+    const orch = new SubagentOrchestrator({
+      config: { timeoutMs: 60_000 },
+      resolveSessionDir: () => sessionDir,
+      exploreRunner: async ({ signal }) => {
+        await new Promise((r) => setTimeout(r, 200));
+        if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        return {
+          conclusion: 'ok',
+          paths: [],
+          symbols: [],
+          openQuestions: [],
+          confidence: 'high',
+        };
+      },
+    });
+    const pending = orch.runExplore({
+      parentSessionId: 'p-owner',
+      workspace: root,
+      prompt: 'slow',
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const metas = orch.listMetas(sessionDir);
+    const taskId = metas[0]!.taskId;
+    expect(orch.abortTask(taskId, 'user', 'other-session')).toBe(false);
+    expect(orch.isLive(taskId)).toBe(true);
+    expect(orch.abortTask(taskId, 'user', 'p-owner')).toBe(true);
+    const result = await pending;
+    expect(result.status).toBe('stopped');
+  });
+
   it('invalid runner summary → failed', async () => {
     const orch = new SubagentOrchestrator({
       resolveSessionDir: () => sessionDir,

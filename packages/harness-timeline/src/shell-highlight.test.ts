@@ -73,6 +73,14 @@ describe('formatShellCardOutput', () => {
     ).toBe('ok\n\nwarn');
   });
 
+  it('drops background meta so running cards can show placeholder', () => {
+    expect(
+      formatShellCardOutput(
+        '[background]\nshellId: 3f91aa00-7655-4c4c-8eff-1fc50065256c',
+      ),
+    ).toBe('');
+  });
+
   it('keeps error body after stripping the envelope', () => {
     const raw = JSON.stringify({
       content: [

@@ -24,6 +24,7 @@ import {
   streamSubagentEvents,
   writeSubagentMeta,
 } from './run-store.js';
+import type { PreToolUseResult } from '../hooks/hook-registry.js';
 
 export type SubagentSsePush = (envelope: SseEnvelope) => void;
 
@@ -81,6 +82,8 @@ function titleFromPrompt(prompt: string, kind: SubagentType): string {
   return line.length > 72 ? `${line.slice(0, 69)}…` : line || fallback;
 }
 
+export type SubagentHookDecision = Pick<PreToolUseResult, 'decision' | 'reason'>;
+
 export class SubagentOrchestrator {
   private readonly controllers = new Map<string, AbortController>();
   private readonly parentOfTask = new Map<string, string>();
@@ -89,16 +92,42 @@ export class SubagentOrchestrator {
   private readonly config: SubagentsConfig;
   private readonly resolveSessionDir: (parentSessionId: string) => string | null;
   private readonly exploreRunner: ExploreRunner;
+  private readonly onBeforeStart?: (opts: {
+    parentSessionId: string;
+    agentType: SubagentType;
+    workspace: string;
+  }) => Promise<SubagentHookDecision>;
+  private readonly onAfterStop?: (opts: {
+    parentSessionId: string;
+    agentType: SubagentType;
+    taskId: string;
+    status: string;
+    workspace: string;
+  }) => Promise<void>;
 
   constructor(opts: {
     config?: Partial<SubagentsConfig>;
     resolveSessionDir: (parentSessionId: string) => string | null;
     /** 必填：Pi LLM / Mock 脚本；禁止扫盘兜底 */
     exploreRunner: ExploreRunner;
+    onBeforeStart?: (opts: {
+      parentSessionId: string;
+      agentType: SubagentType;
+      workspace: string;
+    }) => Promise<SubagentHookDecision>;
+    onAfterStop?: (opts: {
+      parentSessionId: string;
+      agentType: SubagentType;
+      taskId: string;
+      status: string;
+      workspace: string;
+    }) => Promise<void>;
   }) {
     this.config = { ...DEFAULT_SUBAGENTS_CONFIG, ...opts.config };
     this.resolveSessionDir = opts.resolveSessionDir;
     this.exploreRunner = opts.exploreRunner;
+    this.onBeforeStart = opts.onBeforeStart;
+    this.onAfterStop = opts.onAfterStop;
   }
 
   get liveTaskIds(): ReadonlySet<string> {
@@ -145,6 +174,45 @@ export class SubagentOrchestrator {
           reason: 'max_parallel',
         }),
       };
+    }
+
+    if (this.onBeforeStart) {
+      try {
+        const gate = await this.onBeforeStart({
+          parentSessionId,
+          agentType: kind,
+          workspace: opts.workspace,
+        });
+        if (gate.decision === 'deny') {
+          const reason = gate.reason ?? 'Denied by SubagentStart hook';
+          return {
+            ok: false,
+            taskId: '',
+            status: 'failed',
+            error: reason,
+            subagentType: kind,
+            toolResultText: JSON.stringify({
+              status: 'error',
+              message: reason,
+              reason: 'hook_denied',
+            }),
+          };
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          ok: false,
+          taskId: '',
+          status: 'failed',
+          error: `SubagentStart hook failed: ${message}`,
+          subagentType: kind,
+          toolResultText: JSON.stringify({
+            status: 'error',
+            message: `SubagentStart hook failed: ${message}`,
+            reason: 'hook_error',
+          }),
+        };
+      }
     }
 
     const sessionDir = this.resolveSessionDir(parentSessionId);
@@ -220,6 +288,21 @@ export class SubagentOrchestrator {
       opts.push?.(makeEnvelope('subagent_progress', payload, parentSessionId));
     };
 
+    const emitAfterStop = async (status: string) => {
+      if (!this.onAfterStop) return;
+      try {
+        await this.onAfterStop({
+          parentSessionId,
+          agentType: kind,
+          taskId,
+          status,
+          workspace: opts.workspace,
+        });
+      } catch {
+        // fail-open
+      }
+    };
+
     const runBody = async (): Promise<TaskExploreResult> => {
       try {
         if (opts.injectError) {
@@ -240,18 +323,22 @@ export class SubagentOrchestrator {
           }));
 
         if (ac.signal.aborted) {
-          return this.finalizeStopped(
+          const reason =
+            (ac as AbortController & { __reason?: SubagentStopReason }).__reason ?? 'user';
+          const stopped = this.finalizeStopped(
             sessionDir,
             taskId,
             parentSessionId,
             title,
             kind,
             opts.push,
-            'user',
+            reason,
           );
+          await emitAfterStop('stopped');
+          return stopped;
         }
         if (!isSummarySchemaV1(summary)) {
-          return this.finalizeFailed(
+          const failed = this.finalizeFailed(
             sessionDir,
             taskId,
             parentSessionId,
@@ -260,6 +347,8 @@ export class SubagentOrchestrator {
             opts.push,
             'Invalid summary_schema_v1 from explore',
           );
+          await emitAfterStop('failed');
+          return failed;
         }
 
         patchSubagentMeta(sessionDir, taskId, { status: 'completed', summary });
@@ -274,6 +363,7 @@ export class SubagentOrchestrator {
         };
         opts.push?.(makeEnvelope('subagent_completed', completed, parentSessionId));
         pruneRetainedSubagents(sessionDir, this.config.maxRetainedRuns);
+        await emitAfterStop('completed');
         return {
           ok: true,
           taskId,
@@ -286,7 +376,7 @@ export class SubagentOrchestrator {
         if (ac.signal.aborted) {
           const reason =
             (ac as AbortController & { __reason?: SubagentStopReason }).__reason ?? 'user';
-          return this.finalizeStopped(
+          const stopped = this.finalizeStopped(
             sessionDir,
             taskId,
             parentSessionId,
@@ -295,9 +385,11 @@ export class SubagentOrchestrator {
             opts.push,
             reason,
           );
+          await emitAfterStop('stopped');
+          return stopped;
         }
         const message = err instanceof Error ? err.message : String(err);
-        return this.finalizeFailed(
+        const failed = this.finalizeFailed(
           sessionDir,
           taskId,
           parentSessionId,
@@ -306,6 +398,8 @@ export class SubagentOrchestrator {
           opts.push,
           message,
         );
+        await emitAfterStop('failed');
+        return failed;
       } finally {
         clearTimeout(timer);
         this.cleanupTask(taskId, parentSessionId);
@@ -337,7 +431,17 @@ export class SubagentOrchestrator {
     return runBody();
   }
 
-  abortTask(taskId: string, reason: SubagentStopReason = 'user'): boolean {
+  abortTask(
+    taskId: string,
+    reason: SubagentStopReason = 'user',
+    parentSessionId?: string,
+  ): boolean {
+    if (
+      parentSessionId !== undefined &&
+      this.parentOfTask.get(taskId) !== parentSessionId
+    ) {
+      return false;
+    }
     const ac = this.controllers.get(taskId);
     if (!ac) return false;
     (ac as AbortController & { __reason?: SubagentStopReason }).__reason = reason;

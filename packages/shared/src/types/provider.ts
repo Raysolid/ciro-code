@@ -112,7 +112,8 @@ export interface CreateProviderRequest {
   models?: ProviderModelEntry[];
   /** 可选模板预填（不强制） */
   template?: ProviderTemplateId;
-  thinkingFormat?: ThinkingFormat;
+  /** 省略则用模板默认；`null` 表示不用（Pi 默认 openai） */
+  thinkingFormat?: ThinkingFormat | null;
   allowLoopback?: boolean;
 }
 

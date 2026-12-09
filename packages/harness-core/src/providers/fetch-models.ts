@@ -3,7 +3,10 @@ import {
   type ProviderModelEntry,
   type ProviderPreset,
 } from '@ciro-code/harness-shared';
-import { createSsrfFetch } from '../net/validate-outbound-url.js';
+import {
+  createSsrfFetch,
+  formatOutboundFetchError,
+} from '../net/validate-outbound-url.js';
 import { validateProviderBaseUrl } from './validate-provider-url.js';
 
 export interface RemoteModelInfo {
@@ -59,13 +62,7 @@ export async function fetchRemoteModelList(
     const json = (await res.json()) as unknown;
     return { ok: true, models: parseOpenAiModelsPayload(json) };
   } catch (err) {
-    const message =
-      err instanceof Error
-        ? err.name === 'AbortError'
-          ? `Timed out after ${timeoutMs}ms`
-          : err.message
-        : String(err);
-    return { ok: false, error: message };
+    return { ok: false, error: formatOutboundFetchError(err, timeoutMs) };
   } finally {
     clearTimeout(timer);
   }

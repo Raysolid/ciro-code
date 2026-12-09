@@ -1,5 +1,13 @@
 # @ciro-code/harness-core
 
+## 0.2.3
+
+### Patch Changes
+
+- Pack Hooks / Interpreters、只读终端与 bash soft-block；解释器与 Hook 子进程受限 env、abortSubagent 会话校验。
+- Updated dependencies
+  - @ciro-code/harness-shared@0.2.3
+
 ## 0.2.1
 
 ### Patch Changes

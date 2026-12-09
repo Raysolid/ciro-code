@@ -78,6 +78,10 @@ export interface UiConfig {
 export interface ShellConfig {
   /** 绝对路径；未设则走固定路径有限探测 */
   path?: string;
+  /** 后台命令最长寿命，默认 30 分钟，上限 2 小时 */
+  backgroundMaxMs: number;
+  /** bash 前台阻塞窗口，默认 30 秒。到点转入后台，不杀进程 */
+  defaultBlockUntilMs: number;
 }
 
 /** CLI 启动预检（不自动安装） */
@@ -116,6 +120,15 @@ export interface WebSearchConfig {
   custom?: WebSearchCustomConfig;
 }
 
+/**
+ * Pack `@ciro-code/ext-interpreters` 用户开关。
+ * 与运行时探测共同决定是否 registerTool（false → 不注册，省 schema token）。
+ */
+export interface InterpretersConfig {
+  javascript: boolean;
+  python: boolean;
+}
+
 export interface HarnessConfig {
   workspace: string;
   mode: HarnessMode;
@@ -143,12 +156,21 @@ export interface HarnessConfig {
   shell: ShellConfig;
   updates: UpdatesConfig;
   websearch: WebSearchConfig;
+  /** ext-interpreters：是否意图启用 JS/Python 工具 */
+  interpreters: InterpretersConfig;
   /** 模型上下文窗口（token）；ContextAccountant 用 */
   modelContextLimit: number;
   reservedOutputTokens: number;
 }
 
-export const DEFAULT_SHELL_CONFIG: ShellConfig = {};
+export const DEFAULT_SHELL_BACKGROUND_MAX_MS = 30 * 60 * 1000;
+export const MAX_SHELL_BACKGROUND_MS = 2 * 60 * 60 * 1000;
+export const DEFAULT_SHELL_BLOCK_UNTIL_MS = 30_000;
+
+export const DEFAULT_SHELL_CONFIG: ShellConfig = {
+  backgroundMaxMs: DEFAULT_SHELL_BACKGROUND_MAX_MS,
+  defaultBlockUntilMs: DEFAULT_SHELL_BLOCK_UNTIL_MS,
+};
 
 export const DEFAULT_UPDATES_CONFIG: UpdatesConfig = {
   check: true,
@@ -170,6 +192,11 @@ export const DEFAULT_WEBSEARCH_CONFIG: WebSearchConfig = {
   enabled: true,
   provider: 'brave',
   maxResults: 8,
+};
+
+export const DEFAULT_INTERPRETERS_CONFIG: InterpretersConfig = {
+  javascript: true,
+  python: true,
 };
 
 export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
@@ -338,6 +365,10 @@ export function createHarnessConfig(
       custom: partial.websearch?.custom
         ? { ...DEFAULT_WEBSEARCH_CUSTOM, ...partial.websearch.custom }
         : partial.websearch?.custom,
+    },
+    interpreters: {
+      ...DEFAULT_INTERPRETERS_CONFIG,
+      ...partial.interpreters,
     },
     modelContextLimit: partial.modelContextLimit ?? DEFAULT_MODEL_CONTEXT_LIMIT,
     reservedOutputTokens: partial.reservedOutputTokens ?? DEFAULT_RESERVED_OUTPUT_TOKENS,

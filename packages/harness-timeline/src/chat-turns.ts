@@ -1,4 +1,7 @@
-import { isBackgroundTaskResultUserMessage } from '@ciro-code/harness-shared';
+import {
+  isBackgroundShellResultUserMessage,
+  isBackgroundTaskResultUserMessage,
+} from '@ciro-code/harness-shared';
 import type { ChatMessage } from './chat-message.js';
 
 /** 一轮对话：用户提问 + 其后连续的助手回复（至下一条 user 前）；或单独的压缩分隔 */
@@ -21,8 +24,12 @@ export function groupChatTurns(messages: ChatMessage[]): ChatTurn[] {
       current = null;
       continue;
     }
-    // 后台 Task 同轮续跑文案若误落盘为 user，不展示气泡
-    if (m.role === 'user' && isBackgroundTaskResultUserMessage(m.content)) {
+    // 后台 Task / shell 同轮续跑文案若误落盘为 user，不展示气泡
+    if (
+      m.role === 'user' &&
+      (isBackgroundTaskResultUserMessage(m.content) ||
+        isBackgroundShellResultUserMessage(m.content))
+    ) {
       continue;
     }
     if (m.role === 'user') {

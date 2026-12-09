@@ -107,9 +107,15 @@ websearch:
   enabled: true
   provider: brave   # brave | tavily | custom
   maxResults: 8
+
+# 7. Optional: official Interpreters pack language switches (after install + enable)
+interpreters:
+  javascript: true   # false → hide JS tools from the agent
+  python: true       # false → hide Python tools from the agent
 ```
 
-Search API keys stay under `~/.ciro/credentials/` (for example `websearch-keys.json`), not in this YAML. See [Providers & models](/customize/providers-models/).
+Search API keys stay under `~/.ciro/credentials/` (for example `websearch-keys.json`), not in this YAML. See [Providers & models](/customize/providers-models/).  
+Interpreters also need `@ciro-code/ext-interpreters` installed and enabled—see [Feature packs](/guides/packs/).
 
 ---
 

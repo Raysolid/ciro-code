@@ -72,7 +72,7 @@ export const zhCn: Messages = {
     },
   },
   tui: {
-    versionLine: 'Ciro Code v0.2.1 · ~/my-project',
+    versionLine: 'Ciro Code v0.2.3 · ~/my-project',
     welcome: '欢迎回来！可以从这里开始：',
     hints: ['询问这个仓库的结构', '规划一次小重构', '排查一个复杂问题'],
     helpHint: '/help 查看命令与快捷键',

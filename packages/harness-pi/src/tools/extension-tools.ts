@@ -13,7 +13,7 @@ export function buildExtensionTools(host: ExtensionHost | undefined, gate?: Tool
   return host.listTools().map((t) => {
     return defineTool({
       name: t.fullName,
-      label: t.fullName,
+      label: t.displayName?.trim() || t.name,
       description: t.description,
       parameters: Type.Any(),
       execute: async (_toolCallId, params) => {

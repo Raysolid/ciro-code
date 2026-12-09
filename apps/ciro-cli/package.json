@@ -1,6 +1,6 @@
 {
   "name": "@ciro-code/cli",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "description": "Ciro Code CLI — local harness server (bin: ciro)",
   "license": "MIT",
   "type": "module",
@@ -28,7 +28,7 @@
   "dependencies": {
     "@ciro-code/harness-core": "workspace:*",
     "@ciro-code/harness-shared": "workspace:*",
-    "@ciro-code/harness-tui": "0.2.1",
+    "@ciro-code/harness-tui": "0.2.3",
     "@ciro-code/harness-web": "workspace:*",
     "commander": "^13.1.0"
   },

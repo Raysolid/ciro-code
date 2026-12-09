@@ -2,7 +2,7 @@
 import './suppress-sqlite-warning.js';
 import { Command } from 'commander';
 import { execSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   AuditLog,
   daemonBaseUrl,

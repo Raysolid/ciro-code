@@ -163,6 +163,44 @@ export async function validateOutboundUrl(
 
 const MAX_REDIRECTS = 5;
 
+/** 将 undici/Node fetch 网络错误转成可读提示（常见：未走系统/环境代理）。 */
+export function formatOutboundFetchError(err: unknown, timeoutMs?: number): string {
+  if (err instanceof Error && err.name === 'AbortError') {
+    return timeoutMs != null ? `Timed out after ${timeoutMs}ms` : 'Timed out';
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  const cause =
+    err instanceof Error && err.cause instanceof Error
+      ? err.cause
+      : err instanceof Error && err.cause && typeof err.cause === 'object'
+        ? (err.cause as { code?: string; message?: string })
+        : undefined;
+  const causeText =
+    cause instanceof Error
+      ? cause.message
+      : typeof cause?.message === 'string'
+        ? cause.message
+        : '';
+  const code =
+    cause && typeof cause === 'object' && 'code' in cause
+      ? String((cause as { code?: string }).code ?? '')
+      : '';
+  const blob = `${message}\n${causeText}\n${code}`;
+  if (
+    /fetch failed|ConnectTimeoutError|UND_ERR_CONNECT_TIMEOUT|ECONNRESET|ETIMEDOUT|ENETUNREACH/i.test(
+      blob,
+    )
+  ) {
+    return (
+      `${message}${causeText && causeText !== message ? ` (${causeText})` : ''}. ` +
+      'Host unreachable from the Node process (often needs HTTP(S)_PROXY). ' +
+      'Start with HTTPS_PROXY=http://127.0.0.1:<port> and NODE_USE_ENV_PROXY=1 ' +
+      '(Node ≥ 22.21), matching your system proxy.'
+    );
+  }
+  return message;
+}
+
 /**
  * 带 SSRF 的 fetch：每次请求与重定向 Location 均校验；超时默认 5s。
  */

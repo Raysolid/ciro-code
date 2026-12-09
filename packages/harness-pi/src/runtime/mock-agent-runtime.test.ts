@@ -432,4 +432,104 @@ describe('MockAgentRuntime smoke', () => {
     expect(info?.status).toBe('failed');
     expect(info?.debugSessionId).toBe('');
   });
+
+  it('backgrounds a short block and injects the result on the next send', async () => {
+    const bg = createHarnessConfig({
+      workspace,
+      mode: 'agent',
+      agentBackend: 'mock',
+      shell: { defaultBlockUntilMs: 0, backgroundMaxMs: 60_000 },
+    });
+    const rt = new MockAgentRuntime(bg, {
+      sessionStore: new SessionStore({
+        sessionsRoot: mkdtempSync(join(tmpdir(), 'harness-shell-')),
+      }),
+    });
+    const session = await rt.createSession({ workspace, mode: 'agent' });
+    const command = `node -e 'setTimeout(() => process.exit(0), 400)'`;
+    const first = await collect(
+      rt.sendMessage(
+        session.id,
+        { message: `bash <<<${command}>>>` },
+        { sessionId: session.id, mode: 'agent', workspace },
+      ),
+    );
+    const background = first.find(
+      (event) =>
+        event.type === 'tool_call_result' &&
+        (event.payload as { background?: boolean }).background === true,
+    );
+    expect(background).toBeTruthy();
+    const shellId = (background!.payload as { shellId?: string }).shellId!;
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      const job = rt.listShells(session.id).find((item) => item.shellId === shellId);
+      if (job && job.status !== 'running') break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(rt.listShells(session.id).find((item) => item.shellId === shellId)?.status).not.toBe(
+      'running',
+    );
+    const second = await collect(
+      rt.sendMessage(
+        session.id,
+        { message: 'continue' },
+        { sessionId: session.id, mode: 'agent', workspace },
+      ),
+    );
+    const deltas = [...first, ...second]
+      .filter((event) => event.type === 'token')
+      .map((event) => (event.payload as { delta?: string }).delta ?? '')
+      .join('');
+    expect(deltas).toContain('Background shell result:');
+  });
+
+  it('does not inject a shell result after the session is aborted', async () => {
+    const bg = createHarnessConfig({
+      workspace,
+      mode: 'agent',
+      agentBackend: 'mock',
+      shell: { defaultBlockUntilMs: 0, backgroundMaxMs: 60_000 },
+    });
+    const rt = new MockAgentRuntime(bg, {
+      sessionStore: new SessionStore({
+        sessionsRoot: mkdtempSync(join(tmpdir(), 'harness-shell-abort-')),
+      }),
+    });
+    const session = await rt.createSession({ workspace, mode: 'agent' });
+    const pending = collect(
+      rt.sendMessage(
+        session.id,
+        { message: `bash <<<node -e 'setTimeout(() => process.exit(0), 5000)'>>>` },
+        { sessionId: session.id, mode: 'agent', workspace },
+      ),
+    );
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && rt.listShells(session.id).every((job) => job.status !== 'running')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(rt.listShells(session.id).some((job) => job.status === 'running')).toBe(true);
+    await rt.abort(session.id);
+    await pending;
+    const settleBy = Date.now() + 5_000;
+    while (
+      Date.now() < settleBy &&
+      rt.listShells(session.id).some((job) => job.status === 'running')
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const next = await collect(
+      rt.sendMessage(
+        session.id,
+        { message: 'continue' },
+        { sessionId: session.id, mode: 'agent', workspace },
+      ),
+    );
+    const deltas = next
+      .filter((event) => event.type === 'token')
+      .map((event) => (event.payload as { delta?: string }).delta ?? '')
+      .join('');
+    expect(deltas).not.toContain('Background shell result:');
+    expect(rt.listShells(session.id).every((job) => job.status !== 'running')).toBe(true);
+  });
 });

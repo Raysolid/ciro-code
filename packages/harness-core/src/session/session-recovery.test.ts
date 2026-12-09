@@ -6,6 +6,7 @@ import { SessionEventLog } from './session-event-log.js';
 import { SessionStore } from './session-store.js';
 import {
   SessionRecoveryManager,
+  enrichTimelineToolLabels,
   parseEventLine,
   replayEvents,
   uiMessagesFromEvents,
@@ -131,6 +132,65 @@ describe('uiMessagesFromEvents', () => {
       expect.objectContaining({ kind: 'diff', path: 'a.ts', operation: 'write' }),
       expect.objectContaining({ kind: 'text', text: 'done' }),
     ]);
+  });
+
+  it('preserves toolLabel from tool_call events', () => {
+    const msgs = uiMessagesFromEvents([
+      { type: 'message', ts: 1, role: 'user', content: 'run', messageId: 'u1' },
+      {
+        type: 'tool_call',
+        ts: 2,
+        toolCallId: 't1',
+        toolName: 'ext:interpreters:run_javascript',
+        toolLabel: 'Run JavaScript',
+        toolInput: { code: '1+2' },
+      },
+      {
+        type: 'tool_result',
+        ts: 3,
+        toolCallId: 't1',
+        toolName: 'ext:interpreters:run_javascript',
+        content: '3',
+      },
+      { type: 'message', ts: 4, role: 'assistant', content: 'ok', messageId: 'a1' },
+    ]);
+    expect(msgs[1]?.timeline?.[0]).toEqual(
+      expect.objectContaining({
+        kind: 'tool',
+        toolName: 'ext:interpreters:run_javascript',
+        toolLabel: 'Run JavaScript',
+        preview: '3',
+      }),
+    );
+  });
+
+  it('enrichTimelineToolLabels backfills missing labels', () => {
+    const msgs = uiMessagesFromEvents([
+      { type: 'message', ts: 1, role: 'user', content: 'run', messageId: 'u1' },
+      {
+        type: 'tool_call',
+        ts: 2,
+        toolCallId: 't1',
+        toolName: 'ext:interpreters:run_python',
+      },
+      {
+        type: 'tool_result',
+        ts: 3,
+        toolCallId: 't1',
+        toolName: 'ext:interpreters:run_python',
+        content: '3.12',
+      },
+      { type: 'message', ts: 4, role: 'assistant', content: 'ok', messageId: 'a1' },
+    ]);
+    const enriched = enrichTimelineToolLabels(msgs, (name) =>
+      name === 'ext:interpreters:run_python' ? 'Run Python' : undefined,
+    );
+    expect(enriched[1]?.timeline?.[0]).toEqual(
+      expect.objectContaining({
+        toolName: 'ext:interpreters:run_python',
+        toolLabel: 'Run Python',
+      }),
+    );
   });
 
   it('does not attach next-turn tools to previous assistant (WebSearch before body)', () => {
@@ -449,6 +509,57 @@ describe('SessionRecoveryManager boundary', () => {
     const state = new SessionRecoveryManager(store.eventLog!).recover(handle.id)!;
     expect(state.toolResults.some((t) => t.toolCallId === 't1')).toBe(true);
     expect(state.toolResults.find((t) => t.toolCallId === 't1')?.content).toBe('file body');
+  });
+
+  it('replaces background shell meta preview with settled tool-results content', () => {
+    const root = mkdtempSync(join(tmpdir(), 'recover-bash-'));
+    const store = new SessionStore({ sessionsRoot: root });
+    const handle = store.create({ workspace: '/ws' });
+    const trDir = join(root, handle.id, 'tool-results');
+    mkdirSync(trDir, { recursive: true });
+    writeFileSync(
+      join(trDir, 'bash1.json'),
+      JSON.stringify({
+        toolCallId: 'bash1',
+        toolName: 'bash',
+        content: 'exit 0\nstdout:\n123\n123\n',
+        storedAt: new Date().toISOString(),
+        tokenCount: 4,
+        retention: 'inline',
+      }),
+      'utf-8',
+    );
+    store.appendEvent(handle.id, {
+      type: 'message',
+      role: 'user',
+      content: 'run',
+    });
+    store.appendEvent(handle.id, {
+      type: 'tool_call',
+      toolCallId: 'bash1',
+      toolName: 'bash',
+      toolInput: { command: 'node -e "console.log(123)"' },
+    });
+    // 启动时事件无 content；磁盘已是结算后的终态
+    store.appendEvent(handle.id, {
+      type: 'tool_result',
+      toolCallId: 'bash1',
+      toolName: 'bash',
+      content: '[background]\nshellId: sh-dead',
+    });
+    store.appendEvent(handle.id, {
+      type: 'message',
+      role: 'assistant',
+      content: 'started',
+    });
+    const state = new SessionRecoveryManager(store.eventLog!).recover(handle.id)!;
+    const tool = state.messages
+      .flatMap((m) => m.timeline ?? [])
+      .find((i) => i.kind === 'tool' && i.id === 'bash1');
+    expect(tool).toMatchObject({
+      kind: 'tool',
+      preview: 'exit 0\nstdout:\n123\n123\n',
+    });
   });
 
   it('clears accounting toolResults after session-memory / full compaction', () => {

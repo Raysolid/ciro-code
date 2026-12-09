@@ -1,10 +1,8 @@
-/** Pi tool_execution_end：框架 throw → isError；自定义工具 return details.error → 亦视为失败 */
-export function toolResultIsError(event: { isError?: boolean; result?: unknown }): boolean {
-  if (event.isError) return true;
-  if (!event.result || typeof event.result !== 'object') return false;
-  const details = (event.result as { details?: { error?: boolean } }).details;
-  return details?.error === true;
-}
+import {
+  parseShellIdFromText,
+  textLooksLikeBackgroundShell,
+  toolResultPreviewCap,
+} from '@ciro-code/harness-shared';
 
 function textsFromToolContent(content: unknown): string | null {
   if (!Array.isArray(content)) return null;
@@ -45,6 +43,31 @@ export function previewFromToolResult(result: unknown): string {
   }
 }
 
+/** Pi tool_execution_end：从 details 或文本识别后台 shell */
+export function toolResultBackground(result: unknown): {
+  background?: boolean;
+  shellId?: string;
+} {
+  if (!result || typeof result !== 'object') return {};
+  const details = (result as { details?: { background?: boolean; shellId?: string } }).details;
+  if (details?.background && typeof details.shellId === 'string') {
+    return { background: true, shellId: details.shellId };
+  }
+  // details 若被框架剥掉，从文本兜底（bash 返回含 `[background]` + `shellId:`）
+  const text = previewFromToolResult(result);
+  if (!textLooksLikeBackgroundShell(text)) return {};
+  const shellId = parseShellIdFromText(text);
+  return shellId ? { background: true, shellId } : {};
+}
+
+/** Pi tool_execution_end：框架 throw → isError；自定义工具 return details.error → 亦视为失败 */
+export function toolResultIsError(event: { isError?: boolean; result?: unknown }): boolean {
+  if (event.isError) return true;
+  if (!event.result || typeof event.result !== 'object') return false;
+  const details = (event.result as { details?: { error?: boolean } }).details;
+  return details?.error === true;
+}
+
 export function clipToolPreview(preview: string, toolName?: string): string {
-  return preview.slice(0, toolName === 'AskQuestion' ? 4000 : 300);
+  return preview.slice(0, toolResultPreviewCap(toolName));
 }

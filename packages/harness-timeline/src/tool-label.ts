@@ -36,6 +36,7 @@ export function toolLabelParts(
   toolInput: Record<string, unknown> | undefined,
   preview: string | undefined,
   t: TranslateFn,
+  displayName?: string,
 ): { verb: string; target?: string; meta?: string; path?: string; href?: string } {
   const name = toolName.toLowerCase();
   const path = toolPath(toolInput);
@@ -43,6 +44,7 @@ export function toolLabelParts(
   const lines = lineRangeLabel(toolInput) ?? inferLinesFromPreview(preview);
   const pattern = typeof toolInput?.pattern === 'string' ? toolInput.pattern : undefined;
   const command = typeof toolInput?.command === 'string' ? toolInput.command : undefined;
+  const custom = displayName?.trim();
 
   if (name === 'read' || name === 'read_file') {
     return { verb: t(K.verbRead), target: base, meta: lines, path };
@@ -99,6 +101,13 @@ export function toolLabelParts(
     }
     return { verb: short, target: base };
   }
+  if (custom) {
+    return { verb: custom, target: base, path };
+  }
+  if (name.startsWith('ext:')) {
+    const short = toolName.split(':').slice(2).join(':') || toolName;
+    return { verb: short, target: base, path };
+  }
   return { verb: toolName, target: base, path };
 }
 
@@ -107,8 +116,15 @@ function toolLabel(
   toolName: string,
   toolInput: Record<string, unknown> | undefined,
   t: TranslateFn,
+  displayName?: string,
 ): string {
-  const { verb, target, meta } = toolLabelParts(toolName, toolInput, undefined, t);
+  const { verb, target, meta } = toolLabelParts(
+    toolName,
+    toolInput,
+    undefined,
+    t,
+    displayName,
+  );
   return [verb, target, meta].filter(Boolean).join(' ');
 }
 
@@ -142,12 +158,23 @@ export function isPreviewableFileTool(
 
 /** 工具组标题：Explored / Edited / Ran / Used */
 export function toolGroupSummary(
-  tools: { toolName: string; toolInput?: Record<string, unknown> }[],
+  tools: {
+    toolName: string;
+    toolLabel?: string;
+    toolInput?: Record<string, unknown>;
+  }[],
   t: TranslateFn,
 ): string {
   const n = tools.length;
   if (n === 0) return '';
-  if (n === 1) return toolLabel(tools[0]!.toolName, tools[0]!.toolInput, t);
+  if (n === 1) {
+    return toolLabel(
+      tools[0]!.toolName,
+      tools[0]!.toolInput,
+      t,
+      tools[0]!.toolLabel,
+    );
+  }
 
   let reads = 0;
   let searches = 0;

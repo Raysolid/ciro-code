@@ -26,6 +26,7 @@ export function applyToolCallStart(
   payload: {
     toolCallId: string;
     toolName: string;
+    toolLabel?: string;
     toolInput?: Record<string, unknown>;
   },
 ): ChatMessage[] {
@@ -50,6 +51,9 @@ export function applyToolCallResult(
     toolName?: string;
     resultPreview?: string;
     isError?: boolean;
+    background?: boolean;
+    shellId?: string;
+    startedAt?: number;
   },
 ): ChatMessage[] {
   if (payload.toolName === 'AskQuestion') {

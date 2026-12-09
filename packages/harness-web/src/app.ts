@@ -80,6 +80,8 @@ export function createHarnessApp(options: CreateAppOptions) {
   extensionTrustStore.ensureLayout();
   const extensionHost =
     options.extensionHost ?? new ExtensionHost({ store: extensionTrustStore });
+  extensionHost.setWorkspace(config.workspace);
+  extensionHost.setInterpreters(config.interpreters);
   const hookRegistry = options.hookRegistry ?? new HookRegistry();
   const packStore = options.packStore ?? new PackStore();
   packStore.ensureLayout();
@@ -134,6 +136,8 @@ export function createHarnessApp(options: CreateAppOptions) {
     services,
     runtime,
     setWorkspaceSelected,
+    extensionHost,
+    reloadExtensions: () => syncExec().then(() => extensionHost.ensureLoaded()),
   });
   const listSessionsJson = createListSessionsJson(sessionStore, (id) =>
     runtime.isSessionBusy(id),

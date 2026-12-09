@@ -635,6 +635,17 @@ export function registerSessionRoutes(app: Hono, ctx: AppContext): void {
     return c.json({ ok });
   });
 
+  app.get('/api/v1/sessions/:sessionId/shells', (c) => {
+    const sessionId = c.req.param('sessionId');
+    return c.json({ shells: runtime.listShells(sessionId) });
+  });
+
+  app.post('/api/v1/sessions/:sessionId/shells/:shellId/abort', (c) => {
+    const sessionId = c.req.param('sessionId');
+    const shellId = c.req.param('shellId');
+    return c.json({ ok: runtime.abortShell(sessionId, shellId) });
+  });
+
   app.delete('/api/v1/sessions/:sessionId/subagents', (c) => {
     const sessionId = c.req.param('sessionId');
     runtime.clearSubagents(sessionId);

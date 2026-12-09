@@ -1,10 +1,12 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
-import type {
-  ExtensionListItem,
-  ExtensionsListResponse,
-  ExtensionUiNotifyLevel,
-  HarnessMode,
+import {
+  DEFAULT_INTERPRETERS_CONFIG,
+  type ExtensionListItem,
+  type ExtensionsListResponse,
+  type ExtensionUiNotifyLevel,
+  type HarnessMode,
+  type InterpretersConfig,
 } from '@ciro-code/harness-shared';
 import type { ExtensionTrustStore } from './extension-trust-store.js';
 
@@ -16,6 +18,8 @@ export type ExtensionToolRecord = {
   extensionId: string;
   name: string;
   fullName: string;
+  /** UI/TUI 展示名；缺省时前端回退为短名 `name` */
+  displayName?: string;
   description: string;
   readOnlyHint: boolean;
   execute: ExtensionToolExecute;
@@ -23,13 +27,22 @@ export type ExtensionToolRecord = {
 
 export type ExtensionToolDef = {
   name: string;
+  /** 可选展示名（如 "Run JavaScript"）；不影响工具全名 `ext:{id}:{name}` */
+  displayName?: string;
   description: string;
   readOnlyHint: boolean;
   execute: ExtensionToolExecute;
 };
 
+/** 与 InterpretersConfig 同形；保留别名以免破坏既有导入 */
+export type InterpretersHostConfig = InterpretersConfig;
+
 export type ExtensionContext = {
   extensionId: string;
+  /** 当前工作区根；解释器类工具应用作 cwd / path 沙箱 */
+  workspace: string;
+  /** 用户配置的解释器工具开关（与探测共同决定是否 register） */
+  interpreters: InterpretersConfig;
   registerTool: (def: ExtensionToolDef) => void;
   ui: {
     notify: (level: ExtensionUiNotifyLevel, message: string) => void;
@@ -82,6 +95,8 @@ export class ExtensionHost {
   /** pack 源条目（id → entry）；与 local 同 id 冲突时拒绝加载 */
   private readonly packEntries = new Map<string, PackExtensionEntry>();
   private uiSink: ExtensionUiSink | undefined;
+  private workspace = '';
+  private interpreters: InterpretersConfig = { ...DEFAULT_INTERPRETERS_CONFIG };
   private loading: Promise<void> | null = null;
   private loadedOnce = false;
   /** 串行化 pack sync / reload，避免并行 activate 注册重复工具 */
@@ -93,6 +108,17 @@ export class ExtensionHost {
 
   setUiSink(sink: ExtensionUiSink | undefined): void {
     this.uiSink = sink;
+  }
+
+  setWorkspace(workspace: string): void {
+    this.workspace = workspace;
+  }
+
+  setInterpreters(next: InterpretersConfig): void {
+    this.interpreters = {
+      javascript: next.javascript,
+      python: next.python,
+    };
   }
 
   list(): ExtensionsListResponse {
@@ -135,6 +161,15 @@ export class ExtensionHost {
 
   listTools(): ExtensionToolRecord[] {
     return [...this.tools.values()];
+  }
+
+  /** 扩展工具 UI 标签：displayName → 短 name；非扩展工具返回 undefined */
+  getToolLabel(fullName: string): string | undefined {
+    const rec = this.tools.get(fullName);
+    if (!rec) return undefined;
+    const custom = rec.displayName?.trim();
+    if (custom) return custom;
+    return rec.name;
   }
 
   getReadOnlyHint(fullName: string): boolean | undefined {
@@ -313,6 +348,8 @@ export class ExtensionHost {
     }
     const ctx: ExtensionContext = {
       extensionId: item.id,
+      workspace: this.workspace,
+      interpreters: { ...this.interpreters },
       registerTool: (def) => this.registerTool(item.id, def),
       ui: {
         notify: (level, message) => {
@@ -340,10 +377,15 @@ export class ExtensionHost {
     if (this.tools.has(fullName)) {
       throw new Error(`duplicate tool: ${fullName}`);
     }
+    const displayName =
+      typeof def.displayName === 'string' && def.displayName.trim()
+        ? def.displayName.trim()
+        : undefined;
     this.tools.set(fullName, {
       extensionId,
       name: def.name.trim(),
       fullName,
+      ...(displayName ? { displayName } : {}),
       description: def.description.trim(),
       readOnlyHint: def.readOnlyHint,
       execute: def.execute,

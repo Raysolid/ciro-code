@@ -1,9 +1,12 @@
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   applyShellConfigOverride,
   clearResolvedShellCache,
+  ShellJobRegistry,
 } from '@ciro-code/harness-core';
-import { createSandboxedBashTool } from './bash-tool.js';
+import { createAwaitShellTool, createSandboxedBashTool } from './bash-tool.js';
 
 describe('createSandboxedBashTool description hot update', () => {
   const prevEnv = process.env.CIRO_SHELL_PATH;
@@ -45,5 +48,65 @@ describe('createSandboxedBashTool description hot update', () => {
       expect(after).toContain(alt);
       expect(after).not.toContain(`at \`${beforePath}\``);
     }
+  });
+});
+
+describe('bash background block', () => {
+  function registry() {
+    const spawnImpl = () => {
+      const stdout = new EventEmitter();
+      const stderr = new EventEmitter();
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+        pid: number;
+        kill: () => boolean;
+      };
+      child.stdout = stdout;
+      child.stderr = stderr;
+      child.pid = 41;
+      child.kill = () => {
+        queueMicrotask(() => child.emit('close', null));
+        return true;
+      };
+      return child as unknown as ChildProcess;
+    };
+    return new ShellJobRegistry({
+      backgroundMaxMs: 60_000,
+      spawnImpl,
+      killTree: () => undefined,
+    });
+  }
+
+  it('maps timeoutMs to block_until_ms and returns running without killing', async () => {
+    const jobs = registry();
+    const noted: string[] = [];
+    const tool = createSandboxedBashTool('/tmp/ws', undefined, {
+      sessionId: 's1',
+      jobs,
+      onBackground: ({ shellId }) => noted.push(shellId),
+    });
+    const result = await tool.execute('call-1', { command: 'sleep 5', timeoutMs: 0 });
+    expect(result.details).toMatchObject({ background: true, error: false });
+    expect(noted).toHaveLength(1);
+    const shellId = (result.details as { shellId: string }).shellId;
+    expect(jobs.get(shellId)?.status).toBe('running');
+    jobs.abortAllForSession('s1');
+  });
+
+  it('AwaitShell with block 0 snapshots a running job', async () => {
+    const jobs = registry();
+    const bash = createSandboxedBashTool('/tmp/ws', undefined, {
+      sessionId: 's1',
+      jobs,
+    });
+    const started = await bash.execute('call-1', { command: 'sleep 5', block_until_ms: 0 });
+    const shellId = (started.details as { shellId: string }).shellId;
+    const awaited = await createAwaitShellTool('s1', jobs).execute('call-2', {
+      shell_id: shellId,
+      block_until_ms: 0,
+    });
+    expect(awaited.details).toMatchObject({ background: true, shellId });
+    jobs.abortAllForSession('s1');
   });
 });

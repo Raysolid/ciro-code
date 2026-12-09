@@ -25,6 +25,7 @@ const PING_MAIN = `
 export function activate(ctx) {
   ctx.registerTool({
     name: 'ping',
+    displayName: 'Ping Tool',
     description: 'ping',
     readOnlyHint: true,
     execute: async () => 'pong',
@@ -81,6 +82,10 @@ export function activate() {}
     expect(item.trusted).toBe(true);
     expect(item.loadError).toBeUndefined();
     expect(host.listTools().map((t) => t.fullName)).toEqual(['ext:hello:ping']);
+    expect(host.listTools().find((t) => t.fullName === 'ext:hello:ping')?.displayName).toBe(
+      'Ping Tool',
+    );
+    expect(host.getToolLabel('ext:hello:ping')).toBe('Ping Tool');
     expect(host.activeNames('ask')).toEqual(['ext:hello:ping']);
     expect(host.getReadOnlyHint('ext:hello:ping')).toBe(true);
 

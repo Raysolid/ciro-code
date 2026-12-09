@@ -2,6 +2,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   asHarnessMode,
+  isShellMetaPreview,
+  toolResultPreviewCap,
   type HarnessMode,
   type SessionEvent,
   type SessionHandle,
@@ -100,6 +102,8 @@ export interface RecoveredTimelineTool {
   kind: 'tool';
   id: string;
   toolName: string;
+  /** 扩展工具展示名（落盘 toolLabel；旧日志可缺省） */
+  toolLabel?: string;
   status: 'done' | 'error';
   preview?: string;
   toolInput?: Record<string, unknown>;
@@ -332,10 +336,15 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
     if (event.type === 'tool_call') {
       const id = typeof event.toolCallId === 'string' ? event.toolCallId : `tool-${event.ts}`;
       const toolName = typeof event.toolName === 'string' ? event.toolName : 'tool';
+      const toolLabel =
+        typeof event.toolLabel === 'string' && event.toolLabel.trim()
+          ? event.toolLabel.trim()
+          : undefined;
       const item: RecoveredTimelineTool = {
         kind: 'tool',
         id,
         toolName,
+        ...(toolLabel ? { toolLabel } : {}),
         status: 'done',
         toolInput:
           event.toolInput && typeof event.toolInput === 'object'
@@ -348,7 +357,9 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
     if (event.type === 'tool_result') {
       const id = typeof event.toolCallId === 'string' ? event.toolCallId : '';
       const isError = Boolean(event.isError);
-      const cap = event.toolName === 'AskQuestion' ? 4000 : 300;
+      const cap = toolResultPreviewCap(
+        typeof event.toolName === 'string' ? event.toolName : undefined,
+      );
       const preview =
         typeof event.content === 'string'
           ? event.content.slice(0, cap)
@@ -448,6 +459,7 @@ export function uiMessagesFromEvents(events: SessionEvent[]): RecoveredChatMessa
   return out;
 }
 
+
 function enrichTimelinePreviews(
   messages: RecoveredChatMessage[],
   toolResults: ToolResultRecord[],
@@ -459,13 +471,39 @@ function enrichTimelinePreviews(
     return {
       ...m,
       timeline: m.timeline.map((item) => {
-        if (item.kind !== 'tool' || item.preview) return item;
+        if (item.kind !== 'tool') return item;
         const tr = byId.get(item.id);
         if (!tr?.content) return item;
-        const cap = tr.toolName === 'AskQuestion' ? 4000 : 300;
+        // 已有真实预览则保留；仅空或 [background]/shellId 元数据时用磁盘终态回填
+        if (item.preview && !isShellMetaPreview(item.preview)) return item;
+        const cap = toolResultPreviewCap(tr.toolName ?? item.toolName);
         return { ...item, preview: tr.content.slice(0, cap) };
       }),
     };
+  });
+}
+
+/**
+ * 旧会话未落盘 toolLabel 时，用当前 ExtensionHost 回填展示名。
+ * 已有 toolLabel 的项保持不变。
+ */
+export function enrichTimelineToolLabels(
+  messages: RecoveredChatMessage[],
+  resolveLabel: (toolName: string) => string | undefined,
+): RecoveredChatMessage[] {
+  if (!messages.length) return messages;
+  return messages.map((m) => {
+    if (!m.timeline?.length) return m;
+    let changed = false;
+    const timeline = m.timeline.map((item) => {
+      if (item.kind !== 'tool') return item;
+      if (item.toolLabel?.trim()) return item;
+      const label = resolveLabel(item.toolName)?.trim();
+      if (!label) return item;
+      changed = true;
+      return { ...item, toolLabel: label };
+    });
+    return changed ? { ...m, timeline } : m;
   });
 }
 

@@ -5,6 +5,7 @@ import {
   McpManager,
   SessionRecoveryManager,
   SkillRegistry,
+  loadEffectiveConfig,
   pushRecentWorkspace,
   type AgentRuntime,
   type ContextAccountant,
@@ -129,6 +130,9 @@ export function bindSetWorkspace(opts: {
   services: AppServices;
   runtime: AgentRuntime;
   setWorkspaceSelected: (v: boolean) => void;
+  extensionHost?: ExtensionHost;
+  /** 工作区切换后重载扩展（使 ctx.workspace 生效） */
+  reloadExtensions?: () => void | Promise<void>;
 }) {
   return (rawPath: string) => {
     const workspace = resolve(rawPath);
@@ -156,6 +160,15 @@ export function bindSetWorkspace(opts: {
       mcpManager: opts.services.mcpManager,
       skillRegistry: opts.services.skillRegistry,
     });
+    opts.extensionHost?.setWorkspace(workspace);
+    try {
+      const next = loadEffectiveConfig({ workspace }).config.interpreters;
+      opts.config.interpreters = next;
+      opts.extensionHost?.setInterpreters(next);
+    } catch {
+      /* keep previous interpreters flags */
+    }
+    void Promise.resolve(opts.reloadExtensions?.()).catch(() => undefined);
     const recent = pushRecentWorkspace(workspace);
     opts.setWorkspaceSelected(true);
     return {

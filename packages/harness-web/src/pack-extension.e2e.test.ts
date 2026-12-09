@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdirSync, mkdtempSync, writeFileSync, cpSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,7 @@ import {
   ExtensionHost,
   HookRegistry,
   syncPackExecutables,
+  validatePackDirectory,
 } from '@ciro-code/harness-core';
 import { createAgentRuntime } from '@ciro-code/harness-pi';
 import { createHarnessApp } from './app.js';
@@ -60,6 +61,17 @@ describe('pack → extension sync', () => {
     const pre = await hookRegistry.runPreToolUse('ext:smoke:deny_me', {});
     expect(pre.decision).toBe('deny');
 
+    const started = await hookRegistry.runSessionStart({
+      sessionId: 'e2e-sess',
+      source: 'startup',
+    });
+    expect(started.additionalContext).toMatch(/SessionStart/);
+    const smokeRoot = packStore.listEnabledHookRoots().find((h) => h.packId === '@ciro-code/ext-smoke');
+    expect(smokeRoot).toBeTruthy();
+    const marker = join(smokeRoot!.packRoot, 'session-start.marker');
+    expect(existsSync(marker)).toBe(true);
+    expect(readFileSync(marker, 'utf-8')).toBe('e2e-sess');
+
     packStore.setEnabled('@ciro-code/ext-smoke', false);
     await syncPackExecutables(packStore, extensionHost, hookRegistry);
     expect(extensionHost.listTools()).toHaveLength(0);
@@ -95,6 +107,49 @@ describe('pack → extension sync', () => {
     const smoke = body.extensions.find((e) => e.id === 'smoke');
     expect(smoke?.source).toBe('pack');
     expect(smoke?.trusted).toBe(true);
+  });
+
+  it('validates and loads ext-interpreters with config gates', async () => {
+    const packDir = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '..',
+      '..',
+      'ext-interpreters',
+    );
+    const result = validatePackDirectory(packDir);
+    expect(result.ok).toBe(true);
+    expect(result.packId).toBe('@ciro-code/ext-interpreters');
+
+    const packsRoot = mkdtempSync(join(tmpdir(), 'pack-interp-'));
+    const extRoot = mkdtempSync(join(tmpdir(), 'pack-interp-local-'));
+    const packStore = new PackStore({ packsRoot });
+    packStore.ensureLayout();
+    packStore.addFromDirectory('@ciro-code/ext-interpreters', packDir);
+    packStore.setEnabled('@ciro-code/ext-interpreters', true);
+
+    const extensionTrustStore = new ExtensionTrustStore({
+      extensionsRoot: extRoot,
+      trustPath: join(extRoot, 'trust.json'),
+    });
+    const host = new ExtensionHost({ store: extensionTrustStore });
+    host.setWorkspace(mkdtempSync(join(tmpdir(), 'pack-interp-ws-')));
+    host.setInterpreters({ javascript: true, python: true });
+    await syncPackExecutables(packStore, host);
+    const names = host.listTools().map((t) => t.fullName);
+    expect(names).toContain('ext:interpreters:run_javascript');
+    // python may or may not be present depending on host PATH
+    for (const n of names) {
+      expect(n.startsWith('ext:interpreters:')).toBe(true);
+    }
+
+    host.setInterpreters({ javascript: false, python: false });
+    await syncPackExecutables(packStore, host);
+    expect(host.listTools()).toHaveLength(0);
+
+    host.setInterpreters({ javascript: true, python: false });
+    await syncPackExecutables(packStore, host);
+    const jsOnly = host.listTools().map((t) => t.fullName);
+    expect(jsOnly).toEqual(['ext:interpreters:run_javascript']);
   });
 
   it('copies community pack layout from fixture', () => {

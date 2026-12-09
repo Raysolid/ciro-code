@@ -166,8 +166,15 @@ export {
 } from './packs/pack-marketplace.js';
 export {
   HookRegistry,
+  HOOK_STOP_LOOP_DEFAULT,
+  HOOK_STOP_LOOP_HARD_MAX,
   type HookDecision,
+  type HookEventName,
   type PreToolUseResult,
+  type LifecycleHookResult,
+  type SessionStartSource,
+  type SessionEndReason,
+  type StopStatus,
 } from './hooks/hook-registry.js';
 export {
   ExtensionTrustStore,
@@ -181,6 +188,7 @@ export {
   type ExtensionToolRecord,
   type ExtensionContext,
   type ExtensionUiSink,
+  type InterpretersHostConfig,
   type PackExtensionEntry,
 } from './extensions/extension-host.js';
 export {
@@ -217,6 +225,16 @@ export {
   type SandboxedExecOptions,
   type SandboxedExecResult,
 } from './sandbox/sandboxed-executor.js';
+export {
+  ShellJobRegistry,
+  formatShellJobText,
+  type ShellJobSnapshot,
+  type ShellAwaitResult,
+  type ShellJobStartOptions,
+  type ShellJobRegistryOptions,
+  type ShellJobStatus,
+  type ShellJobReason,
+} from './sandbox/shell-job-registry.js';
 export {
   CIRO_HIDDEN_CONSOLE_ENV,
   ensureWin32HiddenConsoleLauncher,
@@ -304,6 +322,7 @@ export {
   validateOutboundUrl,
   validateOutboundUrlSync,
   createSsrfFetch,
+  formatOutboundFetchError,
   isBlockedHostOrIp,
   type UrlValidation,
 } from './net/validate-outbound-url.js';
@@ -364,6 +383,7 @@ export {
 export {
   SessionRecoveryManager,
   uiMessagesFromEvents,
+  enrichTimelineToolLabels,
   rebuildAccountingToolResults,
   loadAllToolResultsForUi,
   type RecoveredSessionState,
@@ -419,6 +439,7 @@ export {
   type ExploreRunner,
   type ExploreRunInput,
   type SubagentSsePush,
+  type SubagentHookDecision,
   type TaskExploreResult,
 } from './subagent/orchestrator.js';
 export {

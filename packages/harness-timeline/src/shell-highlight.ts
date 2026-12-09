@@ -1,3 +1,4 @@
+import { stripShellCardMeta } from '@ciro-code/harness-shared';
 import { isShellTool } from './tool-label.js';
 import type { ToolTimelineItem } from './types.js';
 
@@ -166,12 +167,24 @@ export function formatShellPreview(preview: string): string {
   return preview;
 }
 
-/** 命令卡只展示 stdout/stderr 正文，去掉 exit / 流标签 */
+/** 命令卡只展示 stdout/stderr 正文，去掉 exit / 流标签 / 后台元数据 */
 export function formatShellCardOutput(preview: string): string {
-  let text = formatShellPreview(preview).replace(/\r\n/g, '\n');
-  text = text.replace(/^(?:\[timed out\]|exit \S+)\n?/, '');
-  text = text.replace(/^(?:stdout|stderr):\n/gim, '');
-  return text.replace(/^\n+|\n+$/g, '');
+  return stripShellCardMeta(formatShellPreview(preview));
+}
+
+export { isShellMetaPreview } from '@ciro-code/harness-shared';
+
+/** 命令卡标题：优先 toolInput.description，否则命令首行摘要 */
+export function shellToolTitle(
+  toolInput: Record<string, unknown> | undefined,
+  toolName: string,
+): string {
+  const desc = toolInput?.description;
+  if (typeof desc === 'string' && desc.trim()) return desc.trim();
+  const command = typeof toolInput?.command === 'string' ? toolInput.command : '';
+  if (!command) return toolName;
+  const oneLine = command.replace(/\s+/g, ' ').trim();
+  return oneLine.length > 56 ? `${oneLine.slice(0, 56)}…` : oneLine;
 }
 
 /** 有 description 时，meta 取首个可执行名（如 pnpm） */

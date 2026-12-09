@@ -10,10 +10,12 @@ import {
   DEFAULT_RESERVED_OUTPUT_TOKENS,
   DEFAULT_SESSION_CONFIG,
   DEFAULT_SHELL_CONFIG,
+  MAX_SHELL_BACKGROUND_MS,
   DEFAULT_SKILL_CONFIG,
   DEFAULT_SUBAGENTS_CONFIG,
   DEFAULT_UI_CONFIG,
   DEFAULT_UPDATES_CONFIG,
+  DEFAULT_INTERPRETERS_CONFIG,
   DEFAULT_WEBSEARCH_CONFIG,
   DEFAULT_WEBSEARCH_CUSTOM,
   DEVELOPER_TOOLS,
@@ -23,6 +25,7 @@ import {
   type CompactionMode,
   type HarnessConfig,
   type HarnessMode,
+  type InterpretersConfig,
   type MemoryConfig,
   type PermissionPreset,
   type SessionPersistConfig,
@@ -74,6 +77,7 @@ export interface ConfigFieldSource {
   shell: ConfigSource;
   updates: ConfigSource;
   websearch: ConfigSource;
+  interpreters: ConfigSource;
 }
 
 export interface EffectiveConfig {
@@ -114,6 +118,7 @@ interface RawConfig {
   websearch?: Partial<WebSearchConfig> & {
     custom?: Partial<WebSearchCustomConfig>;
   };
+  interpreters?: Partial<InterpretersConfig>;
 }
 
 function readYamlFile(path: string): RawConfig {
@@ -347,11 +352,29 @@ function mergeSubagents(project: RawConfig, global: RawConfig): {
   };
 }
 
+function clampShellMs(value: unknown, fallback: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(0, Math.floor(value)));
+}
+
 /** shell 仅读全局 config，忽略项目 YAML（防本机路径入库） */
 function mergeShell(global: RawConfig): { shell: ShellConfig; source: ConfigSource } {
   const path = global.shell?.path?.trim();
-  if (!path) return { shell: { ...DEFAULT_SHELL_CONFIG }, source: 'default' };
-  return { shell: { path }, source: 'global' };
+  const shell: ShellConfig = {
+    backgroundMaxMs: clampShellMs(
+      global.shell?.backgroundMaxMs,
+      DEFAULT_SHELL_CONFIG.backgroundMaxMs,
+      MAX_SHELL_BACKGROUND_MS,
+    ),
+    defaultBlockUntilMs: clampShellMs(
+      global.shell?.defaultBlockUntilMs,
+      DEFAULT_SHELL_CONFIG.defaultBlockUntilMs,
+      MAX_SHELL_BACKGROUND_MS,
+    ),
+    ...(path ? { path } : {}),
+  };
+  const customized = Boolean(path || global.shell?.backgroundMaxMs != null || global.shell?.defaultBlockUntilMs != null);
+  return { shell, source: customized ? 'global' : 'default' };
 }
 
 function parseWebSearchProvider(value: string | undefined): WebSearchProviderId | undefined {
@@ -429,6 +452,30 @@ function mergeWebsearch(
   };
 }
 
+function mergeInterpreters(
+  project: RawConfig,
+  global: RawConfig,
+): { interpreters: InterpretersConfig; source: ConfigSource } {
+  const out: InterpretersConfig = { ...DEFAULT_INTERPRETERS_CONFIG };
+  let source: ConfigSource = 'default';
+  const apply = (layer: Partial<InterpretersConfig> | undefined, layerSource: ConfigSource) => {
+    if (!layer) return;
+    let touched = false;
+    if (typeof layer.javascript === 'boolean') {
+      out.javascript = layer.javascript;
+      touched = true;
+    }
+    if (typeof layer.python === 'boolean') {
+      out.python = layer.python;
+      touched = true;
+    }
+    if (touched) source = layerSource;
+  };
+  apply(global.interpreters, 'global');
+  apply(project.interpreters, 'project');
+  return { interpreters: out, source };
+}
+
 /** Phase 2+ merge：default ← global ← profile ← project ← CLI */
 export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveConfig {
   const workspace = options.workspace ?? process.cwd();
@@ -463,6 +510,7 @@ export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveC
     shell: 'default',
     updates: 'default',
     websearch: 'default',
+    interpreters: 'default',
   };
 
   let mode: HarnessMode = 'ask';
@@ -546,6 +594,8 @@ export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveC
   sources.updates = updatesSource;
   const { websearch, source: websearchSource } = mergeWebsearch(project.raw, global);
   sources.websearch = websearchSource;
+  const { interpreters, source: interpretersSource } = mergeInterpreters(project.raw, global);
+  sources.interpreters = interpretersSource;
 
   const modelContextLimit =
     project.raw.modelContextLimit ??
@@ -586,6 +636,7 @@ export function loadEffectiveConfig(options: LoadConfigOptions = {}): EffectiveC
     shell,
     updates,
     websearch,
+    interpreters,
     modelContextLimit,
     reservedOutputTokens,
   };

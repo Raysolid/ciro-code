@@ -32,6 +32,32 @@ describe('validatePackDirectory', () => {
     expect(result.packId).toBe('@ciro-code/ext-smoke');
   });
 
+  it('accepts SessionStart-only hooks contribution', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pack-val-hooks-'));
+    writeFileSync(
+      join(dir, 'ciro.pack.json'),
+      JSON.stringify({
+        id: '@ciro-code/ext-hooks-only',
+        displayName: 'Hooks',
+        version: '0.1.0',
+        contributions: { hooks: true },
+      }),
+    );
+    mkdirSync(join(dir, 'hooks'), { recursive: true });
+    writeFileSync(
+      join(dir, 'hooks', 'hooks.json'),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [
+            { matcher: 'startup', hooks: [{ type: 'command', command: 'node -e "1"' }] },
+          ],
+        },
+      }),
+    );
+    const result = validatePackDirectory(dir);
+    expect(result.ok).toBe(true);
+  });
+
   it('errors when extension contribution lacks main', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pack-val-bad-'));
     writeFileSync(

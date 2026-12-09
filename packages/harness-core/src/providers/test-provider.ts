@@ -1,5 +1,8 @@
 import type { ProviderPreset, ProviderTestResult } from '@ciro-code/harness-shared';
-import { createSsrfFetch } from '../net/validate-outbound-url.js';
+import {
+  createSsrfFetch,
+  formatOutboundFetchError,
+} from '../net/validate-outbound-url.js';
 import { validateProviderBaseUrl } from './validate-provider-url.js';
 
 /**
@@ -60,13 +63,11 @@ export async function testProviderConnectivity(
     };
   } catch (err) {
     const latencyMs = Date.now() - started;
-    const message =
-      err instanceof Error
-        ? err.name === 'AbortError'
-          ? `Timed out after ${timeoutMs}ms`
-          : err.message
-        : String(err);
-    return { ok: false, message, latencyMs };
+    return {
+      ok: false,
+      message: formatOutboundFetchError(err, timeoutMs),
+      latencyMs,
+    };
   } finally {
     clearTimeout(timer);
   }

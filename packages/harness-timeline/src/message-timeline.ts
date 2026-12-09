@@ -6,6 +6,10 @@ import type {
   PlanTodoItem,
   SubagentType,
 } from '@ciro-code/harness-shared';
+import {
+  parseShellIdFromText,
+  textLooksLikeBackgroundShell,
+} from '@ciro-code/harness-shared';
 import type {
   TimelineItem,
   TextTimelineItem,
@@ -21,6 +25,9 @@ import {
   planTitleFromMarkdown,
   resolvePlanTitle,
 } from './types.js';
+import { isShellMetaPreview, SHELL_OUTPUT_PREVIEW_MAX } from '@ciro-code/harness-shared';
+import { shellToolTitle } from './shell-highlight.js';
+import { isShellTool } from './tool-label.js';
 
 export function updateMessage(
   prev: ChatMessage[],
@@ -125,8 +132,15 @@ export function abortInFlightTimeline(
   return timeline.map((item) => {
     if (item.kind === 'thought') return closeThoughtItem(item, now);
     if (item.kind === 'text' && !item.ended) return { ...item, ended: true };
-    if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'done' };
-    if (item.kind === 'subagent' && item.status === 'running') return { ...item, status: 'stopped' };
+    // 后台 bash / run_in_background 子代理不随回合收口；等 settle 回调或轮询收尾
+    if (item.kind === 'tool' && item.status === 'running') {
+      if (item.background) return item;
+      return { ...item, status: 'done' };
+    }
+    if (item.kind === 'subagent' && item.status === 'running') {
+      if (item.background) return item;
+      return { ...item, status: 'stopped' };
+    }
     if (item.kind === 'ask_question' && item.status === 'pending') {
       return { ...item, status: 'skipped' };
     }
@@ -173,6 +187,7 @@ export function upsertToolStart(
   tool: {
     toolCallId: string;
     toolName: string;
+    toolLabel?: string;
     toolInput?: Record<string, unknown>;
   },
 ): ChatMessage[] {
@@ -184,12 +199,18 @@ export function upsertToolStart(
       kind: 'tool',
       id: tool.toolCallId,
       toolName: tool.toolName,
+      ...(tool.toolLabel?.trim() ? { toolLabel: tool.toolLabel.trim() } : {}),
       status: 'running',
       toolInput: tool.toolInput,
     };
     if (existing >= 0) {
       const copy = [...tl];
-      copy[existing] = { ...item, preview: (tl[existing] as ToolTimelineItem).preview };
+      const prevItem = tl[existing] as ToolTimelineItem;
+      copy[existing] = {
+        ...item,
+        preview: prevItem.preview,
+        toolLabel: item.toolLabel ?? prevItem.toolLabel,
+      };
       return copy;
     }
     return [...tl, item];
@@ -204,27 +225,50 @@ export function upsertToolResult(
     toolName?: string;
     resultPreview?: string;
     isError?: boolean;
+    background?: boolean;
+    shellId?: string;
+    startedAt?: number;
   },
 ): ChatMessage[] {
   return patchTimeline(prev, messageId, (tl) => {
     const idx = tl.findIndex((i) => i.kind === 'tool' && i.id === tool.toolCallId);
+    const background = tool.background === true;
     if (idx < 0) {
       const item: ToolTimelineItem = {
         kind: 'tool',
         id: tool.toolCallId,
         toolName: tool.toolName ?? 'tool',
-        status: tool.isError ? 'error' : 'done',
+        status: background ? 'running' : tool.isError ? 'error' : 'done',
         preview: tool.resultPreview,
+        background: background || undefined,
+        shellId: tool.shellId,
+        startedAt: background ? tool.startedAt : undefined,
       };
       return [...tl, item];
     }
     const cur = tl[idx] as ToolTimelineItem;
     const copy = [...tl];
+    // 已在后台 running 时，二次 result 若仍是后台快照（或空预览），勿降级成 done
+    if (!background && cur.background && cur.status === 'running') {
+      const incoming = tool.resultPreview ?? '';
+      if (!incoming || /\[background\]/i.test(incoming)) {
+        copy[idx] = {
+          ...cur,
+          preview: incoming || cur.preview,
+          toolName: tool.toolName ?? cur.toolName,
+          shellId: tool.shellId ?? cur.shellId,
+        };
+        return copy;
+      }
+    }
     copy[idx] = {
       ...cur,
-      status: tool.isError ? 'error' : 'done',
+      status: background ? 'running' : tool.isError ? 'error' : 'done',
       preview: tool.resultPreview ?? cur.preview,
       toolName: tool.toolName ?? cur.toolName,
+      background: background ? true : undefined,
+      shellId: tool.shellId ?? cur.shellId,
+      startedAt: background ? cur.startedAt ?? tool.startedAt : cur.startedAt,
     };
     return copy;
   });
@@ -472,6 +516,10 @@ export function upsertSubagentItem(
     if (existing >= 0) {
       return tl.map((item, idx) => {
         if (idx !== existing || item.kind !== 'subagent') return item;
+        const terminal =
+          payload.status === 'completed' ||
+          payload.status === 'failed' ||
+          payload.status === 'stopped';
         return {
           ...item,
           title: payload.title ?? item.title,
@@ -479,7 +527,10 @@ export function upsertSubagentItem(
           progressText: payload.progressText ?? item.progressText,
           reason: payload.reason ?? item.reason,
           error: payload.error ?? item.error,
-          background: payload.background ?? item.background,
+          // 终态清掉 background，避免任务列表/卡片仍当“进行中”
+          background: terminal
+            ? undefined
+            : (payload.background ?? item.background),
         };
       });
     }
@@ -569,4 +620,191 @@ export function mergeSubagentMetasOnResume(
 
 export function messageHasTimelineContent(m: ChatMessage): boolean {
   return Boolean(m.content.trim() || (m.timeline && m.timeline.length > 0));
+}
+
+export interface BackgroundTaskRow {
+  id: string;
+  kind: 'shell' | 'subagent';
+  label: string;
+}
+
+function shellIdFromToolItem(item: ToolTimelineItem): string | undefined {
+  if (item.shellId) return item.shellId;
+  return parseShellIdFromText(item.preview ?? '');
+}
+
+function shellOutputPreview(
+  snap: { stdout?: string; stderr?: string },
+  maxChars = SHELL_OUTPUT_PREVIEW_MAX,
+): string {
+  const raw = [snap.stdout, snap.stderr].filter(Boolean).join('\n');
+  if (raw.length <= maxChars) return raw;
+  return raw.slice(raw.length - maxChars);
+}
+
+/**
+ * 用 registry 快照对齐时间线（含 running live preview）：
+ * - 仍 running → 回写 preview；仅已是后台 / 已有 shellId / 误收口恢复时设 background
+ * - 已结束 → done/error 并清 background
+ * 无变化时返回原数组。
+ */
+export function applySettledBackgroundShells(
+  messages: ChatMessage[],
+  shells: Array<{
+    shellId: string;
+    status: string;
+    stdout?: string;
+    stderr?: string;
+    toolCallId?: string;
+    command?: string;
+  }>,
+): ChatMessage[] {
+  if (shells.length === 0) return messages;
+  const byId = new Map(shells.map((shell) => [shell.shellId, shell]));
+  const byToolCall = new Map(
+    shells.filter((s) => s.toolCallId).map((s) => [s.toolCallId!, s]),
+  );
+  let changed = false;
+  const next = messages.map((message) => {
+    if (!message.timeline) return message;
+    let timelineChanged = false;
+    const timeline = message.timeline.map((item) => {
+      if (item.kind !== 'tool') return item;
+      const shellId = shellIdFromToolItem(item);
+      const snap =
+        (shellId ? byId.get(shellId) : undefined) ?? byToolCall.get(item.id);
+      if (!snap) return item;
+      if (snap.status === 'running') {
+        const live = shellOutputPreview(snap);
+        // 前台 block_until 等待：可挂 shellId + preview，但不进「任务 N」
+        const asBackground =
+          item.background === true ||
+          item.shellId != null ||
+          item.status !== 'running';
+        // 有真实输出用 live；否则丢掉 [background]/shellId 元数据，让命令卡显示 …
+        const nextPreview = live
+          ? live
+          : isShellMetaPreview(item.preview)
+            ? ''
+            : (item.preview ?? '');
+        if (
+          item.status === 'running' &&
+          item.shellId === snap.shellId &&
+          Boolean(item.background) === asBackground &&
+          (item.preview ?? '') === nextPreview
+        ) {
+          return item;
+        }
+        changed = true;
+        timelineChanged = true;
+        return {
+          ...item,
+          status: 'running' as const,
+          shellId: snap.shellId,
+          background: asBackground ? true : undefined,
+          preview: nextPreview || undefined,
+        };
+      }
+      // 已结束：只收口明确关联该 shell、或仍标着 background/running 的卡
+      const linked =
+        item.shellId === snap.shellId ||
+        shellId === snap.shellId ||
+        item.background === true ||
+        item.status === 'running';
+      if (!linked) return item;
+      const settledPreview = shellOutputPreview(snap) || item.preview;
+      if (
+        item.status !== 'running' &&
+        !item.background &&
+        item.shellId === snap.shellId &&
+        item.preview === settledPreview
+      ) {
+        return item;
+      }
+      changed = true;
+      timelineChanged = true;
+      return {
+        ...item,
+        status: snap.status === 'completed' ? ('done' as const) : ('error' as const),
+        background: undefined,
+        shellId: snap.shellId,
+        preview: settledPreview,
+      };
+    });
+    return timelineChanged ? { ...message, timeline } : message;
+  });
+  return changed ? next : messages;
+}
+
+/** 消息里是否出现过后台 shell（含仅 preview 带 shellId 的情况），供轮询门闩。 */
+export function messagesMayHaveBackgroundShells(messages: ChatMessage[]): boolean {
+  for (const message of messages) {
+    for (const item of message.timeline ?? []) {
+      if (item.kind !== 'tool') continue;
+      if (item.background || item.shellId) return true;
+      if (typeof item.preview === 'string' && textLooksLikeBackgroundShell(item.preview)) {
+        return true;
+      }
+      if (item.status === 'running' && isShellTool(item.toolName)) return true;
+    }
+  }
+  return false;
+}
+
+/** 乐观停止：立刻从「任务 N」列表拿掉，不等 API/轮询。 */
+export function markBackgroundTaskStopped(
+  messages: ChatMessage[],
+  task: { id: string; kind: 'shell' | 'subagent' },
+): ChatMessage[] {
+  let changed = false;
+  const next = messages.map((message) => {
+    if (!message.timeline) return message;
+    let timelineChanged = false;
+    const timeline = message.timeline.map((item) => {
+      if (task.kind === 'shell' && item.kind === 'tool' && item.shellId === task.id) {
+        changed = true;
+        timelineChanged = true;
+        return {
+          ...item,
+          status: 'done' as const,
+          background: undefined,
+        };
+      }
+      if (task.kind === 'subagent' && item.kind === 'subagent' && item.taskId === task.id) {
+        changed = true;
+        timelineChanged = true;
+        return {
+          ...item,
+          status: 'stopped' as const,
+          background: undefined,
+        };
+      }
+      return item;
+    });
+    return timelineChanged ? { ...message, timeline } : message;
+  });
+  return changed ? next : messages;
+}
+
+/** 仍在后台、且不挡住当前回合的 bash 与子代理。 */
+export function listRunningBackgroundTasks(messages: ChatMessage[]): BackgroundTaskRow[] {
+  const rows: BackgroundTaskRow[] = [];
+  for (const message of messages) {
+    for (const item of message.timeline ?? []) {
+      if (item.kind === 'tool' && item.status === 'running' && item.background && item.shellId) {
+        rows.push({
+          id: item.shellId,
+          kind: 'shell',
+          label: shellToolTitle(item.toolInput, item.toolName),
+        });
+      } else if (item.kind === 'subagent' && item.background && item.status === 'running') {
+        rows.push({
+          id: item.taskId,
+          kind: 'subagent',
+          label: item.title.trim() || item.subagentType,
+        });
+      }
+    }
+  }
+  return rows;
 }

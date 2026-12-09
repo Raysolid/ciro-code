@@ -286,6 +286,7 @@ export function reduceEvent(
     const p = event.payload as {
       toolCallId: string;
       toolName: string;
+      toolLabel?: string;
       toolInput?: Record<string, unknown>;
     };
     next = {
@@ -298,10 +299,15 @@ export function reduceEvent(
       toolName?: string;
       resultPreview?: string;
       isError?: boolean;
+      background?: boolean;
+      shellId?: string;
     };
     next = {
       ...next,
-      messages: applyToolCallResult(next.messages, assistantId, p),
+      messages: applyToolCallResult(next.messages, assistantId, {
+        ...p,
+        startedAt: p.background ? event.ts : undefined,
+      }),
     };
   } else if (event.type === 'error') {
     const p = event.payload as { message?: string; code?: string };

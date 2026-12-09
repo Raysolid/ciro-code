@@ -283,7 +283,11 @@ export function registerMiscRoutes(app: Hono, ctx: AppContext): void {
         }
       }
       const patched = patchGlobalShellPath(nextPath || null);
-      config.shell = patched.path ? { path: patched.path } : {};
+      config.shell = {
+        ...config.shell,
+        path: patched.path,
+      };
+      if (!patched.path) delete config.shell.path;
       applyShellConfigOverride(patched.path);
       const { resolved } = runtime.refreshBashShellBinding();
       return c.json({

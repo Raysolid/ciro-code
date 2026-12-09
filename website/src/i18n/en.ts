@@ -71,7 +71,7 @@ export const en = {
     },
   },
   tui: {
-    versionLine: 'Ciro Code v0.2.1 · ~/my-project',
+    versionLine: 'Ciro Code v0.2.3 · ~/my-project',
     welcome: 'Welcome back! Get started with:',
     hints: [
       'Ask how this repo is structured',

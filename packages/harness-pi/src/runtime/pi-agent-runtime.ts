@@ -31,7 +31,10 @@ import {
   type SummarySchemaV1,
   debugHitlUnlockFromUserText,
   formatBackgroundTaskResultUserMessage,
+  formatBackgroundShellResultUserMessage,
   isBrowserMcpReady,
+  SHELL_OUTPUT_PREVIEW_MAX,
+  type BackgroundShellResultPayload,
 } from '@ciro-code/harness-shared';
 import {
   AuditLog,
@@ -46,6 +49,8 @@ import {
   PlanStore,
   PolicyEngine,
   SessionStore,
+  ShellJobRegistry,
+  formatShellJobText,
   SkillRegistry,
   RuleRegistry,
   McpManager,
@@ -68,7 +73,10 @@ import {
   type ToolPolicyGate,
   type ToolResultRecord,
   type HookRegistry,
+  HOOK_STOP_LOOP_DEFAULT,
+  HOOK_STOP_LOOP_HARD_MAX,
   uiMessagesFromEvents,
+  enrichTimelineToolLabels,
   validateChatImages,
   persistChatImages,
   loadChatImagesFromRefs,
@@ -130,7 +138,7 @@ import {
   createSearchTranscriptTool,
 } from '../tools/transcript-tools.js';
 import { createSandboxedWriteTool, createSandboxedEditTool, type OnFileEdit } from '../tools/write-edit-tool.js';
-import { createSandboxedBashTool } from '../tools/bash-tool.js';
+import { createAwaitShellTool, createSandboxedBashTool } from '../tools/bash-tool.js';
 import { createWebFetchTool } from '../tools/web-fetch-tool.js';
 import { createWebSearchTool, WEB_SEARCH_TOOL_NAME } from '../tools/web-search-tool.js';
 import { resolveWebSearchBinding, type WebSearchAdapter } from '@ciro-code/harness-core';
@@ -165,7 +173,7 @@ import {
   type SessionPromptRefs,
   type ToolRegisterHolder,
 } from './pi-session-factory.js';
-import { clipToolPreview, previewFromToolResult, toolResultIsError } from './tool-error.js';
+import { clipToolPreview, previewFromToolResult, toolResultBackground, toolResultIsError } from './tool-error.js';
 
 /** UI 历史 → Pi 种子：跳过 compaction 时间线标记 */
 function toPiSeedHistory(
@@ -236,6 +244,10 @@ function emitFileChange(
   push?.(makeEnvelope('file_changed', change, sessionId));
 }
 
+function appendHookContext(prev: string | undefined, next: string | undefined): string {
+  return [prev, next].filter((s) => s?.trim()).join('\n\n');
+}
+
 interface PiSessionEntry {
   handle: SessionHandle;
   piSession: AgentSession;
@@ -255,6 +267,10 @@ interface PiSessionEntry {
   afterCompact?: boolean;
   /** 上一回合 mode（观测 modeChanged） */
   lastPromptMode?: HarnessMode;
+  /** SessionStart hooks 注入的持久上下文（进 ephemeral） */
+  hookSessionContext?: string;
+  /** Stop / SubagentStop 等留给下一轮的上下文 */
+  pendingHookContext?: string;
 }
 
 interface RuntimeDebugState {
@@ -306,6 +322,9 @@ interface BuildToolsOptions {
   hookRegistry?: HookRegistry;
   /** 已解析的 WebSearch 适配器；缺省不注册 WebSearch */
   webSearch?: { adapter: WebSearchAdapter; maxResults: number };
+  shellJobs?: ShellJobRegistry;
+  defaultBlockUntilMs?: number;
+  onShellBackground?: (info: { shellId: string; toolCallId: string; command: string }) => void;
 }
 
 /** 注册全部已实现工具；Mode 白名单由 setActiveToolsByName 控制 */
@@ -337,6 +356,9 @@ function buildAllTools(opts: BuildToolsOptions) {
     getSupportsVision,
     skillTool,
     webSearch,
+    shellJobs,
+    defaultBlockUntilMs,
+    onShellBackground,
   } = opts;
   const tools = [
     createSandboxedReadTool(workspace, gate, { getSupportsVision }),
@@ -346,7 +368,19 @@ function buildAllTools(opts: BuildToolsOptions) {
     createGetToolResultTool(sessionDir, gate),
     createSandboxedWriteTool(workspace, gate, onFileEdit),
     createSandboxedEditTool(workspace, gate, onFileEdit),
-    createSandboxedBashTool(workspace, gate),
+    createSandboxedBashTool(
+      workspace,
+      gate,
+      shellJobs
+        ? {
+            sessionId,
+            jobs: shellJobs,
+            defaultBlockUntilMs,
+            onBackground: onShellBackground,
+          }
+        : undefined,
+    ),
+    ...(shellJobs ? [createAwaitShellTool(sessionId, shellJobs)] : []),
     createWebFetchTool(gate),
     ...(webSearch
       ? [createWebSearchTool(webSearch.adapter, gate, { maxResults: webSearch.maxResults })]
@@ -487,9 +521,20 @@ export class PiAgentRuntime implements AgentRuntime {
   private readonly manualSkillActivations = new Map<string, Set<string>>();
   /** 本 turn 内仍在跑的后台 taskId（用于 waitForIdle 后挡住 complete） */
   private readonly turnBackgroundTasks = new Map<string, Set<string>>();
+  private readonly shellJobs: ShellJobRegistry;
+  private readonly pendingShellResults = new Map<string, BackgroundShellResultPayload[]>();
+  private readonly pendingIdleShellResults = new Map<string, BackgroundShellResultPayload[]>();
+  private readonly shellMeta = new Map<
+    string,
+    { sessionId: string; toolCallId: string; messageId?: string; command: string }
+  >();
 
   constructor(config: HarnessConfig, options: CreateRuntimeOptions = {}) {
     this.config = config;
+    this.shellJobs = new ShellJobRegistry({
+      backgroundMaxMs: config.shell.backgroundMaxMs,
+    });
+    this.shellJobs.setOnSettled((job) => this.onShellSettled(job));
     this.modeProfiles = options.modeProfiles ?? createMinimalModeProfiles();
     this.providerStore = options.providerStore;
     this.sessionActivity =
@@ -531,6 +576,35 @@ export class PiAgentRuntime implements AgentRuntime {
           loadEffectiveConfig({ workspace: this.config.workspace }).config.subagents
             .exploreModel,
       }),
+      onBeforeStart: async ({ parentSessionId, agentType, workspace }) => {
+        const hooks = this.hookRegistry;
+        if (!hooks) return { decision: 'allow' as const };
+        return hooks.runSubagentStart({
+          sessionId: parentSessionId,
+          cwd: workspace,
+          agentType,
+        });
+      },
+      onAfterStop: async ({ parentSessionId, agentType, taskId, status, workspace }) => {
+        const hooks = this.hookRegistry;
+        if (!hooks) return;
+        const out = await hooks.runSubagentStop({
+          sessionId: parentSessionId,
+          cwd: workspace,
+          agentType,
+          taskId,
+          status,
+        });
+        if (out.additionalContext?.trim()) {
+          const entry = this.sessions.get(parentSessionId);
+          if (entry) {
+            entry.pendingHookContext = appendHookContext(
+              entry.pendingHookContext,
+              out.additionalContext,
+            );
+          }
+        }
+      },
     });
     this.memory = options.memoryStore ?? new MemoryStore(config.workspace);
     this.skills =
@@ -597,6 +671,7 @@ export class PiAgentRuntime implements AgentRuntime {
 
   private clearActiveTurn(sessionId: string): void {
     this.turnBackgroundTasks.delete(sessionId);
+    this.parkShellResults(sessionId);
     clearActiveTurnShared({
       sessionId,
       busySessions: this.busySessions,
@@ -605,6 +680,106 @@ export class PiAgentRuntime implements AgentRuntime {
       activeTurnMessageIds: this.activeTurnMessageIds,
       sessionActivity: this.sessionActivity,
     });
+  }
+
+  private async applySessionStartHooks(
+    sessionId: string,
+    source: 'startup' | 'resume',
+  ): Promise<void> {
+    const hooks = this.hookRegistry;
+    const entry = this.sessions.get(sessionId);
+    if (!hooks || !entry) return;
+    try {
+      const out = await hooks.runSessionStart({
+        sessionId,
+        cwd: entry.handle.workspace,
+        source,
+      });
+      if (out.additionalContext?.trim()) {
+        entry.hookSessionContext = appendHookContext(
+          entry.hookSessionContext,
+          out.additionalContext,
+        );
+      }
+    } catch (err) {
+      console.error(
+        '[hooks] SessionStart failed:',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  private async emitSessionEndHooks(
+    sessionId: string,
+    reason: 'delete' | 'shutdown',
+  ): Promise<void> {
+    const hooks = this.hookRegistry;
+    if (!hooks) return;
+    const entry = this.sessions.get(sessionId);
+    try {
+      await hooks.runSessionEnd({
+        sessionId,
+        cwd: entry?.handle.workspace,
+        reason,
+      });
+    } catch {
+      // fail-open
+    }
+  }
+
+  private mergeHookContextIntoEphemeral(
+    entry: PiSessionEntry,
+    turnContext?: string,
+  ): void {
+    const pending = entry.pendingHookContext;
+    entry.pendingHookContext = undefined;
+    const bits = [entry.hookSessionContext, pending, turnContext]
+      .map((s) => s?.trim())
+      .filter(Boolean);
+    if (bits.length === 0) return;
+    const block = `<hook_context>\n${bits.join('\n\n')}\n</hook_context>`;
+    entry.refs.ephemeralExtras.current = [entry.refs.ephemeralExtras.current, block]
+      .filter((s) => s?.trim())
+      .join('\n\n');
+  }
+
+  private async runStopHooksForTurn(
+    sessionId: string,
+    entry: PiSessionEntry,
+    status: 'completed' | 'aborted' | 'error',
+    opts: { stop_hook_active: boolean; loop_count: number },
+  ): Promise<{
+    continue: boolean;
+    followupMessage?: string;
+    loopLimit: number;
+  }> {
+    const hooks = this.hookRegistry;
+    if (!hooks) return { continue: false, loopLimit: 0 };
+    try {
+      const out = await hooks.runStop({
+        sessionId,
+        cwd: entry.handle.workspace,
+        status,
+        stop_hook_active: opts.stop_hook_active,
+        loop_count: opts.loop_count,
+      });
+      if (out.additionalContext?.trim()) {
+        entry.pendingHookContext = appendHookContext(
+          entry.pendingHookContext,
+          out.additionalContext,
+        );
+      }
+      if (status !== 'completed') {
+        return { continue: false, loopLimit: out.loopLimit ?? 0 };
+      }
+      return {
+        continue: out.continue === true,
+        followupMessage: out.followupMessage,
+        loopLimit: out.loopLimit ?? HOOK_STOP_LOOP_DEFAULT,
+      };
+    } catch {
+      return { continue: false, loopLimit: 0 };
+    }
   }
 
   private noteBackgroundTaskStarted(sessionId: string, taskId: string): void {
@@ -699,6 +874,103 @@ export class PiAgentRuntime implements AgentRuntime {
         return;
       }
     }
+  }
+
+  private parkShellResults(sessionId: string): void {
+    const leftover = this.pendingShellResults.get(sessionId);
+    if (!leftover?.length) return;
+    const idle = this.pendingIdleShellResults.get(sessionId) ?? [];
+    this.pendingIdleShellResults.set(sessionId, idle.concat(leftover));
+    this.pendingShellResults.delete(sessionId);
+  }
+
+  private takeShellPrompt(sessionId: string, bucket: 'pending' | 'idle'): string | null {
+    const map = bucket === 'pending' ? this.pendingShellResults : this.pendingIdleShellResults;
+    const queued = map.get(sessionId);
+    if (!queued?.length) return null;
+    map.delete(sessionId);
+    return queued.map((item) => formatBackgroundShellResultUserMessage(item)).join('\n\n');
+  }
+
+  private withIdleShellNote(sessionId: string, message: string): string {
+    const note = this.takeShellPrompt(sessionId, 'idle');
+    return note ? `${note}\n\n${message}` : message;
+  }
+
+  private onShellSettled(job: import('@ciro-code/harness-core').ShellJobSnapshot): void {
+    const meta = this.shellMeta.get(job.shellId);
+    if (!meta) return;
+    this.shellMeta.delete(job.shellId);
+    const output = formatShellJobText(job);
+    const preview = output.slice(0, SHELL_OUTPUT_PREVIEW_MAX);
+    const isError = job.status !== 'completed';
+    // 覆盖后台启动时写入的 [background]/shellId 快照，供 resume 命令卡回显
+    this.trackToolResult(meta.sessionId, meta.toolCallId, 'bash', preview);
+    this.store.appendEvent(meta.sessionId, {
+      type: 'tool_result',
+      toolCallId: meta.toolCallId,
+      toolName: 'bash',
+      isError,
+      content: preview,
+    });
+    const messageId = meta.messageId ?? this.activeTurnMessageIds.get(meta.sessionId);
+    this.activePushes.get(meta.sessionId)?.(
+      makeEnvelope(
+        'tool_call_result',
+        {
+          toolCallId: meta.toolCallId,
+          toolName: 'bash',
+          resultPreview: preview,
+          isError,
+        },
+        meta.sessionId,
+        messageId,
+      ),
+    );
+    if (job.skipInject) return;
+    const payload: BackgroundShellResultPayload = {
+      shellId: job.shellId,
+      command: meta.command,
+      status: job.status === 'completed' || job.status === 'failed' || job.status === 'stopped'
+        ? job.status
+        : 'stopped',
+      exitCode: job.exitCode,
+      reason: job.reason,
+      output: output.slice(0, 4000),
+    };
+    const map = this.busySessions.has(meta.sessionId)
+      ? this.pendingShellResults
+      : this.pendingIdleShellResults;
+    const queued = map.get(meta.sessionId) ?? [];
+    queued.push(payload);
+    map.set(meta.sessionId, queued);
+  }
+
+  /** 只消化已经结束的后台 shell，不等仍在跑的进程。 */
+  private async finishBackgroundShellsInTurn(
+    sessionId: string,
+    entry: {
+      piSession: { prompt: (text: string) => Promise<unknown>; agent: { waitForIdle: () => Promise<unknown> } };
+    },
+  ): Promise<void> {
+    const promptText = this.takeShellPrompt(sessionId, 'pending');
+    if (!promptText || !this.busySessions.has(sessionId)) return;
+    try {
+      await entry.piSession.prompt(promptText);
+      await entry.piSession.agent.waitForIdle();
+    } catch (err) {
+      console.warn('background shell continue failed', sessionId, err);
+    }
+  }
+
+  listShells(sessionId: string) {
+    return this.shellJobs.list(sessionId);
+  }
+
+  abortShell(sessionId: string, shellId: string): boolean {
+    const job = this.shellJobs.get(shellId);
+    if (!job || job.sessionId !== sessionId || job.status !== 'running') return false;
+    return this.shellJobs.abort(shellId);
   }
 
   /** 仅连接本会话启用集并构建工具；中途新启用经 Extension registerTool 热补 */
@@ -853,6 +1125,12 @@ export class PiAgentRuntime implements AgentRuntime {
     this.hydrateDebugFromMeta(sessionId);
     this.bindLatestConfirmedPlan(sessionId);
     this.hydrateMcpSessionFromStore(sessionId);
+    await this.applySessionStartHooks(sessionId, 'resume');
+    try {
+      this.subagents.reconcileOnResume(this.sessionDir(sessionId));
+    } catch {
+      /* ignore */
+    }
     if (state.messageCount > 0) {
       const enabled = this.mcp.lockSessionEnabled(sessionId);
       this.store.updateMcpSession(sessionId, enabled, true);
@@ -863,13 +1141,16 @@ export class PiAgentRuntime implements AgentRuntime {
     // openPiSession → syncSessionContextLimit 会再 refresh；返回会计终态，避免与 GET /context 不一致
     const contextUsage = this.context.get(sessionId) ?? state.contextUsage;
     const confirmedPlanId = latestConfirmedPlan(this.planStore, sessionId)?.planId;
+    await this.extensionHost?.ensureLoaded();
     return {
       session: state.handle,
       messageCount: state.messageCount,
       eventsReplayed: state.eventsReplayed,
       stoppedAtBoundary: state.stoppedAtBoundary,
       contextUsage,
-      messages: state.messages,
+      messages: enrichTimelineToolLabels(state.messages, (n) =>
+        this.extensionHost?.getToolLabel(n),
+      ),
       ...(confirmedPlanId ? { confirmedPlanId } : {}),
     };
   }
@@ -1132,6 +1413,33 @@ export class PiAgentRuntime implements AgentRuntime {
       onBackgroundSettled: (result) => {
         this.enqueueBackgroundResult(handle.id, result);
       },
+      shellJobs: this.shellJobs,
+      defaultBlockUntilMs: this.config.shell.defaultBlockUntilMs,
+      onShellBackground: (info) => {
+        const messageId = this.activeTurnMessageIds.get(handle.id);
+        this.shellMeta.set(info.shellId, {
+          sessionId: handle.id,
+          toolCallId: info.toolCallId,
+          command: info.command,
+          messageId,
+        });
+        // 不依赖 tool_execution_end.details 是否被框架保留，主动打标后台
+        this.activePushes.get(handle.id)?.(
+          makeEnvelope(
+            'tool_call_result',
+            {
+              toolCallId: info.toolCallId,
+              toolName: 'bash',
+              resultPreview: `[background]\nshellId: ${info.shellId}`,
+              isError: false,
+              background: true,
+              shellId: info.shellId,
+            },
+            handle.id,
+            messageId,
+          ),
+        );
+      },
       onFileEdit: (change, contents) => {
         recordFileChangeReviewShared(
           this.store,
@@ -1263,15 +1571,13 @@ export class PiAgentRuntime implements AgentRuntime {
     return record;
   }
 
-  async abortSubagent(_parentSessionId: string, taskId: string): Promise<boolean> {
-    return this.subagents.abortTask(taskId, 'user');
+  async abortSubagent(parentSessionId: string, taskId: string): Promise<boolean> {
+    return this.subagents.abortTask(taskId, 'user', parentSessionId);
   }
 
   listSubagents(parentSessionId: string): SubagentRunMeta[] {
     try {
-      const dir = this.sessionDir(parentSessionId);
-      this.subagents.reconcileOnResume(dir);
-      return listSubagentMetas(dir);
+      return listSubagentMetas(this.sessionDir(parentSessionId));
     } catch {
       return [];
     }
@@ -1390,6 +1696,7 @@ export class PiAgentRuntime implements AgentRuntime {
       mcp: opened.mcpContextText,
       conversation: '',
     });
+    await this.applySessionStartHooks(handle.id, 'startup');
     if (handle.mode === 'debug') {
       await this.startDebugSession(handle);
     }
@@ -1746,6 +2053,7 @@ export class PiAgentRuntime implements AgentRuntime {
     this.permissions.rejectAll(sessionId);
     this.modeSuggests.rejectAll(sessionId);
     this.questionsBroker.rejectAll(sessionId);
+    await this.emitSessionEndHooks(sessionId, 'delete');
     await this.stopDebugSession(sessionId, 'session_deleted');
     this.debugSessions.delete(sessionId);
     try {
@@ -1753,6 +2061,9 @@ export class PiAgentRuntime implements AgentRuntime {
     } catch {
       this.subagents.abortAllForParent(sessionId, 'parent_deleted');
     }
+    this.shellJobs.abortAllForSession(sessionId);
+    this.pendingShellResults.delete(sessionId);
+    this.pendingIdleShellResults.delete(sessionId);
     const entry = this.sessions.get(sessionId);
     if (entry) {
       await entry.piSession.abort?.();
@@ -1786,8 +2097,10 @@ export class PiAgentRuntime implements AgentRuntime {
         : 0;
     if (fromSeq === 0) {
       const events = this.store.eventLog?.readEvents(sessionId) ?? [];
-      const messages = uiMessagesFromEvents(events).filter(
-        (m) => m.id !== turn.assistantMessageId,
+      await this.extensionHost?.ensureLoaded();
+      const messages = enrichTimelineToolLabels(
+        uiMessagesFromEvents(events).filter((m) => m.id !== turn.assistantMessageId),
+        (n) => this.extensionHost?.getToolLabel(n),
       );
       yield makeEnvelope(
         'attach_snapshot',
@@ -1876,7 +2189,11 @@ export class PiAgentRuntime implements AgentRuntime {
     const piOpened = await this.openPiSession(handle, history);
     this.sessions.set(handle.id, this.entryFromOpened(handle, piOpened));
 
-    return { session: handle, messages };
+    await this.extensionHost?.ensureLoaded();
+    return {
+      session: handle,
+      messages: enrichTimelineToolLabels(messages, (n) => this.extensionHost?.getToolLabel(n)),
+    };
   }
 
   private async truncateAndRebuildPi(
@@ -1921,7 +2238,11 @@ export class PiAgentRuntime implements AgentRuntime {
       this.sessionActivity.notifyRewound(sessionId);
     }
 
-    return { session: handle, messages };
+    await this.extensionHost?.ensureLoaded();
+    return {
+      session: handle,
+      messages: enrichTimelineToolLabels(messages, (n) => this.extensionHost?.getToolLabel(n)),
+    };
   }
 
   async resolvePermission(
@@ -2067,6 +2388,36 @@ export class PiAgentRuntime implements AgentRuntime {
       return;
     }
 
+    let promptHookContext = '';
+    if (this.hookRegistry) {
+      try {
+        const ups = await this.hookRegistry.runUserPromptSubmit({
+          sessionId,
+          cwd: entry.handle.workspace,
+          prompt: message.message,
+        });
+        if (ups.decision === 'deny') {
+          yield makeEnvelope(
+            'error',
+            {
+              message: ups.reason ?? 'Blocked by UserPromptSubmit hook',
+              code: 'HOOK_DENIED',
+            },
+            sessionId,
+          );
+          return;
+        }
+        if (ups.additionalContext?.trim()) {
+          promptHookContext = ups.additionalContext.trim();
+        }
+      } catch (err) {
+        console.error(
+          '[hooks] UserPromptSubmit failed:',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
     const assistantMessageId = randomUUID();
     const messageId = userMessageId;
     const hub = createTurnHub();
@@ -2187,10 +2538,12 @@ export class PiAgentRuntime implements AgentRuntime {
             flushThinkingSegment();
             flushAssistantSegment();
             const toolCallId = event.toolCallId ?? randomUUID();
+            const toolLabel = this.extensionHost?.getToolLabel(event.toolName);
             this.store.appendEvent(sessionId, {
               type: 'tool_call',
               toolCallId,
               toolName: event.toolName,
+              ...(toolLabel ? { toolLabel } : {}),
               toolInput: event.args as Record<string, unknown> | undefined,
             });
             push(
@@ -2199,6 +2552,7 @@ export class PiAgentRuntime implements AgentRuntime {
                 {
                   toolCallId,
                   toolName: event.toolName,
+                  ...(toolLabel ? { toolLabel } : {}),
                   toolInput: event.args as Record<string, unknown> | undefined,
                 },
                 sessionId,
@@ -2212,6 +2566,7 @@ export class PiAgentRuntime implements AgentRuntime {
             const toolCallId = event.toolCallId ?? randomUUID();
             const preview = previewFromToolResult(event.result);
             const isError = toolResultIsError(event);
+            const background = toolResultBackground(event.result);
             this.trackToolResult(sessionId, toolCallId, event.toolName, preview);
             this.store.appendEvent(sessionId, {
               type: 'tool_result',
@@ -2233,6 +2588,7 @@ export class PiAgentRuntime implements AgentRuntime {
                   toolName: event.toolName,
                   resultPreview: clipToolPreview(preview, event.toolName),
                   isError,
+                  ...background,
                 },
                 sessionId,
                 messageId,
@@ -2320,6 +2676,12 @@ export class PiAgentRuntime implements AgentRuntime {
         skills: skillAdv.injection,
         plan: currentEntry.confirmedPlanMarkdown,
       });
+      const hadHookCtx =
+        Boolean(currentEntry.hookSessionContext?.trim()) ||
+        Boolean(currentEntry.pendingHookContext?.trim()) ||
+        Boolean(promptHookContext.trim());
+      this.mergeHookContextIntoEphemeral(currentEntry, promptHookContext);
+      if (hadHookCtx) ephemeralKinds.push('hooks');
 
       // system 桶与 memory/rules/skills 互斥，避免双计
       const systemForAccounting = buildSystemPromptForAccounting({
@@ -2400,11 +2762,12 @@ export class PiAgentRuntime implements AgentRuntime {
       });
 
       try {
-        await currentEntry.piSession.prompt(message.message, {
+        await currentEntry.piSession.prompt(this.withIdleShellNote(sessionId, message.message), {
           images: validatedImages.length ? validatedImages : undefined,
         });
         await currentEntry.piSession.agent.waitForIdle();
         await this.finishBackgroundTasksInTurn(sessionId, currentEntry);
+        await this.finishBackgroundShellsInTurn(sessionId, currentEntry);
         this.compaction.noteTurn(ctx.workspace, {
           userMessage: message.message,
           toolNames: (this.toolResults.get(sessionId) ?? []).slice(-8).map((t) => t.toolName),
@@ -2493,9 +2856,57 @@ export class PiAgentRuntime implements AgentRuntime {
         if (rebuilt) currentEntry = rebuilt;
         currentEntry.lastPromptMode = turnMode;
 
+        // Stop hooks：可续跑（loop_limit，硬顶 HOOK_STOP_LOOP_HARD_MAX）
+        let stopActive = false;
+        for (let stopLoop = 0; stopLoop < HOOK_STOP_LOOP_HARD_MAX; stopLoop++) {
+          const liveForStop: PiSessionEntry =
+            this.sessions.get(sessionId) ?? currentEntry;
+          const stopOut = await this.runStopHooksForTurn(sessionId, liveForStop, 'completed', {
+            stop_hook_active: stopActive,
+            loop_count: stopLoop,
+          });
+          const limit = Math.min(
+            HOOK_STOP_LOOP_HARD_MAX,
+            Math.max(0, stopOut.loopLimit),
+          );
+          const pendingCtx = liveForStop.pendingHookContext?.trim() ?? '';
+          const followup =
+            stopOut.followupMessage?.trim() ||
+            (stopOut.continue && pendingCtx
+              ? `Address the following feedback before finishing:\n${pendingCtx}`
+              : '');
+          if (!stopOut.continue || !followup || stopLoop >= limit) {
+            break;
+          }
+          stopActive = true;
+          this.mergeHookContextIntoEphemeral(liveForStop);
+          const followupId = randomUUID();
+          this.store.appendEvent(sessionId, {
+            type: 'message',
+            role: 'user',
+            content: followup,
+            messageId: followupId,
+          });
+          this.context.appendConversation(sessionId, `\nUser: ${followup}`);
+          await liveForStop.piSession.prompt(followup);
+          await liveForStop.piSession.agent.waitForIdle();
+          await this.finishBackgroundTasksInTurn(sessionId, liveForStop);
+          await this.finishBackgroundShellsInTurn(sessionId, liveForStop);
+          flushThinkingSegment();
+          flushAssistantSegment();
+          currentEntry = this.sessions.get(sessionId) ?? liveForStop;
+        }
+
         markComplete();
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
+        const liveErr = this.sessions.get(sessionId);
+        if (liveErr) {
+          await this.runStopHooksForTurn(sessionId, liveErr, 'error', {
+            stop_hook_active: false,
+            loop_count: 0,
+          });
+        }
         this.store.appendEvent(sessionId, {
           type: 'turn_error',
           messageId: assistantMessageId,
@@ -2521,8 +2932,10 @@ export class PiAgentRuntime implements AgentRuntime {
           /* Pi 可能已在 compact rebuild 中 dispose */
         }
         const live = this.sessions.get(sessionId) ?? currentEntry;
-        live.refs.ephemeralExtras.current = '';
-        live.refs.debugInfo.current = null;
+        if (live) {
+          live.refs.ephemeralExtras.current = '';
+          live.refs.debugInfo.current = null;
+        }
         const dbgEnd = this.debugSessions.get(sessionId);
         if (dbgEnd) {
           dbgEnd.analyzeUnlocked = false;
@@ -2599,9 +3012,16 @@ export class PiAgentRuntime implements AgentRuntime {
     this.questionsBroker.rejectAll(sessionId);
     this.pendingBackgroundResults.delete(sessionId);
     this.turnBackgroundTasks.delete(sessionId);
+    this.shellJobs.abortAllForSession(sessionId);
+    this.pendingShellResults.delete(sessionId);
+    this.pendingIdleShellResults.delete(sessionId);
     this.subagents.abortAllForParent(sessionId, 'parent_abort');
     const entry = this.sessions.get(sessionId);
     if (entry) {
+      await this.runStopHooksForTurn(sessionId, entry, 'aborted', {
+        stop_hook_active: false,
+        loop_count: 0,
+      });
       try {
         entry.piSession.clearQueue();
       } catch {

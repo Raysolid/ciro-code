@@ -24,7 +24,7 @@ ciro --resume <session-id>   # 续指定会话
 - 输入自然语言任务；`@` 引用文件；`/` 打开命令，例如 `/help`
 - `Shift+Tab` 循环 Ask / Plan / Agent / Debug
 - `Esc` 停止当前回合
-- 工具调用与回复在同一会话流中展示
+- 工具调用与回复在同一会话流中展示；耗时命令可挂后台，输出跟在命令卡上，需要时可中止
 
 完整对照见 [快捷键](/reference/shortcuts/)。
 
@@ -34,7 +34,7 @@ ciro --resume <session-id>   # 续指定会话
 |------|-----|-----|
 | 模式、权限、工作区策略 | ✓ | ✓ |
 | 全屏终端会话、`--continue` | ✓ | 侧栏会话列表 |
-| Side-by-side Changes、设置页 | 较弱或无 | ✓ |
+| Side-by-side Changes、设置页 | 有限 | ✓ |
 | Provider / Pack 图形配置 | 有限 | ✓ |
 
 需要仔细审 Diff 或改 Provider 时，使用 [Web 工作台](/surfaces/web-workbench/)：`ciro web`。同一工作区下注意并发：默认勿多开冲突实例；确需并行时查阅 CLI 的 `--allow-concurrent` / `--local`。

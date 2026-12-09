@@ -1,6 +1,6 @@
 {
   "name": "@ciro-code/harness-web",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "description": "Ciro Code local HTTP/SSE API server",
   "license": "MIT",
   "type": "module",

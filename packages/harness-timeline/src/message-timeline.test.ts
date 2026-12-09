@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from './chat-message.js';
 import {
+  applySettledBackgroundShells,
   contentFromTimeline,
+  listRunningBackgroundTasks,
   upsertAskQuestion,
+  upsertSubagentItem,
   upsertTextDelta,
   upsertThoughtDelta,
   upsertToolResult,
@@ -116,5 +119,182 @@ describe('message-timeline interleaved parts', () => {
     expect(texts).toHaveLength(2);
     expect(texts[1]).toMatchObject({ text: '已确认。' });
     expect((texts[1] as { ended?: boolean }).ended).toBeFalsy();
+  });
+
+  it('keeps a background bash running until a later result or a settled snapshot', () => {
+    const id = 'a1';
+    let msgs = upsertToolStart(assistant(id), id, {
+      toolCallId: 't1',
+      toolName: 'bash',
+      toolInput: {
+        command: 'sleep 5',
+        description: 'Start long-lived node timer in background',
+      },
+    });
+    msgs = upsertToolResult(msgs, id, {
+      toolCallId: 't1',
+      toolName: 'bash',
+      background: true,
+      shellId: 'sh1',
+      isError: false,
+      startedAt: 10,
+    });
+    const running = msgs[0]!.timeline?.find((item) => item.kind === 'tool');
+    expect(running).toMatchObject({ status: 'running', background: true, shellId: 'sh1' });
+    expect(listRunningBackgroundTasks(msgs)).toEqual([
+      expect.objectContaining({
+        id: 'sh1',
+        kind: 'shell',
+        label: 'Start long-lived node timer in background',
+      }),
+    ]);
+
+    const still = applySettledBackgroundShells(msgs, [
+      { shellId: 'sh1', status: 'running', stdout: '' },
+    ]);
+    expect(still).toBe(msgs);
+
+    const withMeta = applySettledBackgroundShells(
+      upsertToolResult(msgs, id, {
+        toolCallId: 't1',
+        background: true,
+        shellId: 'sh1',
+        resultPreview: '[background]\nshellId: sh1',
+      }),
+      [{ shellId: 'sh1', status: 'running', stdout: '' }],
+    );
+    expect(withMeta[0]!.timeline?.[0]).toMatchObject({
+      status: 'running',
+      background: true,
+      shellId: 'sh1',
+      preview: undefined,
+    });
+
+    const live = applySettledBackgroundShells(msgs, [
+      { shellId: 'sh1', status: 'running', stdout: 'tick 1\n' },
+    ]);
+    expect(live[0]!.timeline?.[0]).toMatchObject({
+      status: 'running',
+      background: true,
+      shellId: 'sh1',
+      preview: 'tick 1\n',
+    });
+    expect(listRunningBackgroundTasks(live)).toEqual([
+      expect.objectContaining({ id: 'sh1', kind: 'shell' }),
+    ]);
+
+    // 回合误清后：registry 仍 running 时应回写 background
+    const cleared = upsertToolResult(msgs, id, {
+      toolCallId: 't1',
+      resultPreview: 'exit 0',
+      isError: false,
+    });
+    expect(listRunningBackgroundTasks(cleared)).toEqual([]);
+    const restored = applySettledBackgroundShells(cleared, [
+      { shellId: 'sh1', status: 'running', toolCallId: 't1' },
+    ]);
+    expect(listRunningBackgroundTasks(restored)).toEqual([
+      expect.objectContaining({ id: 'sh1', kind: 'shell' }),
+    ]);
+
+    const settled = applySettledBackgroundShells(msgs, [
+      { shellId: 'sh1', status: 'completed', stdout: 'done' },
+    ]);
+    expect(settled[0]!.timeline?.[0]).toMatchObject({ status: 'done', preview: 'done' });
+    expect(listRunningBackgroundTasks(settled)).toEqual([]);
+
+    msgs = upsertToolStart(assistant(id), id, {
+      toolCallId: 't2',
+      toolName: 'bash',
+      toolInput: { command: 'npm test' },
+    });
+    msgs = upsertToolResult(msgs, id, {
+      toolCallId: 't2',
+      background: true,
+      shellId: 'sh2',
+    });
+    msgs = upsertToolResult(msgs, id, {
+      toolCallId: 't2',
+      resultPreview: 'exit 0',
+      isError: false,
+    });
+    expect(msgs[0]!.timeline?.find((item) => item.kind === 'tool')).toMatchObject({
+      status: 'done',
+      preview: 'exit 0',
+    });
+    expect(listRunningBackgroundTasks(msgs)).toEqual([]);
+  });
+
+  it('writes live preview for foreground block_until without entering task list', () => {
+    const id = 'a1';
+    const msgs = upsertToolStart(assistant(id), id, {
+      toolCallId: 't-fg',
+      toolName: 'bash',
+      toolInput: { command: 'npm test' },
+    });
+    expect(listRunningBackgroundTasks(msgs)).toEqual([]);
+
+    const live = applySettledBackgroundShells(msgs, [
+      {
+        shellId: 'sh-fg',
+        status: 'running',
+        toolCallId: 't-fg',
+        stdout: 'PASS src/a.test.ts\n',
+      },
+    ]);
+    expect(live[0]!.timeline?.[0]).toMatchObject({
+      status: 'running',
+      shellId: 'sh-fg',
+      preview: 'PASS src/a.test.ts\n',
+    });
+    expect(live[0]!.timeline?.[0]).not.toMatchObject({ background: true });
+    expect(listRunningBackgroundTasks(live)).toEqual([]);
+  });
+
+  it('does not demote a background running tool on a duplicate background snapshot result', () => {
+    const id = 'a1';
+    let msgs = upsertToolStart(assistant(id), id, {
+      toolCallId: 't1',
+      toolName: 'bash',
+      toolInput: { command: 'sleep 5', description: 'long' },
+    });
+    msgs = upsertToolResult(msgs, id, {
+      toolCallId: 't1',
+      background: true,
+      shellId: 'sh1',
+      resultPreview: '[background]\nshellId: sh1',
+    });
+    msgs = upsertToolResult(msgs, id, {
+      toolCallId: 't1',
+      resultPreview: '[background]\nshellId: sh1',
+      isError: false,
+    });
+    expect(listRunningBackgroundTasks(msgs)).toEqual([
+      expect.objectContaining({ id: 'sh1', kind: 'shell' }),
+    ]);
+  });
+
+  it('clears subagent background on terminal status', () => {
+    const id = 'a1';
+    let msgs = upsertSubagentItem(assistant(id), id, {
+      taskId: 't1',
+      title: 'Explore',
+      status: 'running',
+      background: true,
+    });
+    expect(listRunningBackgroundTasks(msgs)).toEqual([
+      expect.objectContaining({ id: 't1', kind: 'subagent' }),
+    ]);
+    msgs = upsertSubagentItem(msgs, id, {
+      taskId: 't1',
+      status: 'stopped',
+      error: 'Explore stopped',
+    });
+    expect(listRunningBackgroundTasks(msgs)).toEqual([]);
+    expect(msgs[0]!.timeline?.[0]).toMatchObject({
+      kind: 'subagent',
+      status: 'stopped',
+      background: undefined,
+    });
   });
 });

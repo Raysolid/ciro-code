@@ -1,0 +1,9 @@
+{
+  "id": "@ciro-code/ext-interpreters",
+  "displayName": "Interpreters",
+  "version": "0.1.0",
+  "engines": { "ciro": ">=0.1.0" },
+  "contributions": {
+    "extension": true
+  }
+}

@@ -27,6 +27,9 @@ import {
   resolveEffectiveContextLimit,
   toMenuThinkingLevel,
   debugHitlUnlockFromUserText,
+  formatBackgroundShellResultUserMessage,
+  SHELL_OUTPUT_PREVIEW_MAX,
+  type BackgroundShellResultPayload,
 } from '@ciro-code/harness-shared';
 import {
   AuditLog,
@@ -48,7 +51,8 @@ import {
   defaultSessionsRoot,
   isPolicyBlocked,
   policyBlockMessage,
-  runSandboxed,
+  ShellJobRegistry,
+  formatShellJobText,
   startDebugIngestServer,
   stoppedDebugInfoFromPointer,
   SubagentOrchestrator,
@@ -166,9 +170,70 @@ export class MockAgentRuntime implements AgentRuntime {
     }>
   >();
   private readonly turnBackgroundTasks = new Map<string, Set<string>>();
+  private readonly shellJobs: ShellJobRegistry;
+  private readonly pendingIdleShellResults = new Map<string, BackgroundShellResultPayload[]>();
+  private readonly shellMeta = new Map<
+    string,
+    { toolCallId: string; messageId: string; command: string; push: (event: SseEnvelope) => void }
+  >();
 
   constructor(config: HarnessConfig, options: CreateRuntimeOptions = {}) {
     this.config = config;
+    this.shellJobs = new ShellJobRegistry({
+      backgroundMaxMs: config.shell.backgroundMaxMs,
+    });
+    this.shellJobs.setOnSettled((job) => {
+      const meta = this.shellMeta.get(job.shellId);
+      if (!meta) return;
+      this.shellMeta.delete(job.shellId);
+      const output = formatShellJobText(job);
+      const preview = output.slice(0, SHELL_OUTPUT_PREVIEW_MAX);
+      const isError = job.status !== 'completed';
+      this.trackToolResult(job.sessionId, meta.toolCallId, 'bash', preview);
+      this.store.appendEvent(job.sessionId, {
+        type: 'tool_result',
+        toolCallId: meta.toolCallId,
+        toolName: 'bash',
+        isError,
+        content: preview,
+      });
+      meta.push(
+        makeEnvelope(
+          'tool_call_result',
+          {
+            toolCallId: meta.toolCallId,
+            toolName: 'bash',
+            resultPreview: preview,
+            isError,
+          },
+          job.sessionId,
+          meta.messageId,
+        ),
+      );
+      if (job.skipInject) return;
+      const payload: BackgroundShellResultPayload = {
+        shellId: job.shellId,
+        command: meta.command,
+        status: job.status === 'completed' || job.status === 'failed' ? job.status : 'stopped',
+        exitCode: job.exitCode,
+        reason: job.reason,
+        output: output.slice(0, 4000),
+      };
+      if (this.busySessions.has(job.sessionId)) {
+        meta.push(
+          makeEnvelope(
+            'token',
+            { delta: `\n${formatBackgroundShellResultUserMessage(payload)}` },
+            job.sessionId,
+            meta.messageId,
+          ),
+        );
+      } else {
+        const queued = this.pendingIdleShellResults.get(job.sessionId) ?? [];
+        queued.push(payload);
+        this.pendingIdleShellResults.set(job.sessionId, queued);
+      }
+    });
     this.modeProfiles = options.modeProfiles ?? createMinimalModeProfiles();
     this.sessionActivity =
       (options.sessionActivity as SessionActivityHub | undefined) ??
@@ -430,6 +495,11 @@ export class MockAgentRuntime implements AgentRuntime {
       if (persisted?.enabled || persisted?.locked) {
         this.mcp.hydrateSessionEnabled(sessionId, persisted.enabled, persisted.locked);
       }
+    }
+    try {
+      this.subagents.reconcileOnResume(this.sessionDir(sessionId));
+    } catch {
+      /* ignore */
     }
     if (state.messageCount > 0) {
       const enabled = this.mcp.lockSessionEnabled(sessionId);
@@ -973,6 +1043,22 @@ export class MockAgentRuntime implements AgentRuntime {
 
     const run = async () => {
       checkAbort();
+      const idleNotes = this.pendingIdleShellResults.get(sessionId);
+      if (idleNotes?.length) {
+        this.pendingIdleShellResults.delete(sessionId);
+        const text = idleNotes
+          .map((item) => formatBackgroundShellResultUserMessage(item))
+          .join('\n\n');
+        push(
+          makeEnvelope(
+            'token',
+            { delta: `${text}\n` },
+            sessionId,
+            assistantMessageId,
+          ),
+        );
+        this.context.appendConversation(sessionId, `\n${text}`);
+      }
 
       const gate = this.gateFor(ctx);
 
@@ -1407,8 +1493,47 @@ export class MockAgentRuntime implements AgentRuntime {
             );
             return;
           }
-          const result = await runSandboxed({ cwd: ctx.workspace, command });
-          const isError = result.timedOut || result.exitCode !== 0;
+          const block = this.config.shell.defaultBlockUntilMs;
+          checkAbort();
+          const started = this.shellJobs.start({
+            sessionId,
+            cwd: ctx.workspace,
+            command,
+            toolCallId,
+          });
+          if (abort.signal.aborted) {
+            this.shellJobs.abort(started.shellId, { parentAbort: true });
+            throw new Error('Aborted');
+          }
+          const result = await this.shellJobs.awaitJob(started.shellId, {
+            sessionId,
+            blockUntilMs: block,
+          });
+          if (result.status === 'running') {
+            if (abort.signal.aborted) {
+              this.shellJobs.abort(result.shellId, { parentAbort: true });
+              throw new Error('Aborted');
+            }
+            this.shellMeta.set(result.shellId, { toolCallId, messageId, command, push });
+            push(
+              makeEnvelope(
+                'tool_call_result',
+                {
+                  toolCallId,
+                  toolName: 'bash',
+                  resultPreview: formatShellJobText(result).slice(0, 200),
+                  isError: false,
+                  background: true,
+                  shellId: result.shellId,
+                },
+                sessionId,
+                messageId,
+              ),
+            );
+            return;
+          }
+          const isError = result.status !== 'completed';
+          const preview = formatShellJobText(result).slice(0, 200);
           if (isError) {
             const n = (this.consecutiveToolFailures.get(sessionId) ?? 0) + 1;
             this.consecutiveToolFailures.set(sessionId, n);
@@ -1421,7 +1546,7 @@ export class MockAgentRuntime implements AgentRuntime {
               {
                 toolCallId,
                 toolName: 'bash',
-                resultPreview: (result.stdout || result.stderr).slice(0, 200),
+                resultPreview: preview,
                 isError,
               },
               sessionId,
@@ -1754,19 +1879,29 @@ export class MockAgentRuntime implements AgentRuntime {
     this.pendingBackgroundResults.delete(sessionId);
     this.turnBackgroundTasks.delete(sessionId);
     this.subagents.abortAllForParent(sessionId, 'parent_abort');
+    this.shellJobs.abortAllForSession(sessionId);
+    this.pendingIdleShellResults.delete(sessionId);
     this.abortControllers.get(sessionId)?.abort();
     this.clearActiveTurn(sessionId);
   }
 
-  async abortSubagent(_parentSessionId: string, taskId: string): Promise<boolean> {
-    return this.subagents.abortTask(taskId, 'user');
+  async abortSubagent(parentSessionId: string, taskId: string): Promise<boolean> {
+    return this.subagents.abortTask(taskId, 'user', parentSessionId);
+  }
+
+  listShells(sessionId: string) {
+    return this.shellJobs.list(sessionId);
+  }
+
+  abortShell(sessionId: string, shellId: string): boolean {
+    const job = this.shellJobs.get(shellId);
+    if (!job || job.sessionId !== sessionId || job.status !== 'running') return false;
+    return this.shellJobs.abort(shellId);
   }
 
   listSubagents(parentSessionId: string): SubagentRunMeta[] {
     try {
-      const dir = this.sessionDir(parentSessionId);
-      this.subagents.reconcileOnResume(dir);
-      return listSubagentMetas(dir);
+      return listSubagentMetas(this.sessionDir(parentSessionId));
     } catch {
       return [];
     }

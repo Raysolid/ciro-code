@@ -3,9 +3,11 @@ title: Feature packs
 description: Install, trust, and enable Feature Packs for agent tools and hooks.
 ---
 
-A Feature Pack is an optional add-on under `~/.ciro/packs/` that can register **agent tools** (`ext:*`) and **hooks** (for example, block a tool call before it runs).
+A Feature Pack is an optional add-on under `~/.ciro/packs/` that can register **agent tools** (`ext:*`) and **hooks** (at session open/close, before/after tool calls, before you send a prompt, when a turn settles, and when a subagent starts or stops).
 
 **For example:** a team `@acme/ext-repo-guard` pack that (1) refuses `bash` commands matching `git push --force`, and (2) registers `ext:repo-guard:verify` so the agent can run your usual `lint` + `typecheck` in one shot before a PR.
+
+**Official Interpreters:** enable `@ciro-code/ext-interpreters` and the agent can run a short JavaScript / Python snippet—or a script file in the workspace—without drafting a full shell line first. Ask / Plan do not expose these write-leaning tools.
 
 If you are choosing between packs and other customization paths, start at [Choose a mechanism](/customize/chooser/).
 
@@ -71,9 +73,10 @@ In **Settings → Feature packs**, use Official / Community filters; community p
 ## Success looks like
 
 - `ciro pack list` shows trusted + enabled  
-- In Agent mode, the model can call `ext:…` tools the pack registered (for example `ext:repo-guard:verify`)  
+- In Agent mode, the model can call `ext:…` tools the pack registered (for example `ext:repo-guard:verify`, or Interpreters script tools)  
 - Risky shell a hook rejects never runs; the agent gets a clear deny reason  
 - Official `@ciro-code/ext-git`: after enable, the workbench shows the Git panel  
+- Official `@ciro-code/ext-interpreters`: Agent mode can run JS / Python in the workspace (you can turn either language off in config)  
 - `ciro pack disable …` removes those tools, hooks, and panels for later sessions  
 
 ## If it fails
